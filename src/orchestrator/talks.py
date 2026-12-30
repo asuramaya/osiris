@@ -420,10 +420,14 @@ async def list_talks(
             list(lasts.values()),
         )
     }
+    # beside the loop: three hundred first lines and titles kept everybody waiting for a second
+    said = await asyncio.to_thread(lambda: {
+        i: (_first_line(b["body"]), line_title(b["body"], b["headline"]))
+        for i, b in bodies.items()})
     items = []
     for t in chosen:
         last = st.msgs[lasts[t.key]]
-        b = bodies.get(last.id)
+        text, line = said.get(last.id, ("", ""))
         people = _people_names(st, [p for p in t.people if p != OPERATOR_ADDR])
         n_unread = sum(1 for i in t.ids if st.msgs[i].unread)
         items.append(
@@ -436,8 +440,8 @@ async def list_talks(
                 "with_you": OPERATOR_ADDR in t.people,
                 "last": {
                     "from": _show(st, last.sender),
-                    "text": _first_line(b["body"]) if b else "",
-                    "line": line_title(b["body"], b["headline"]) if b else "",
+                    "text": text,
+                    "line": line,
                     "at": last.at.isoformat(),
                     "event": last.event,
                 },

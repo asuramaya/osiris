@@ -63,12 +63,12 @@ echo "[up] waiting for Postgres"
 for _ in $(seq 1 30); do docker exec osiris-pg pg_isready -U osiris >/dev/null 2>&1 && break; sleep 0.5; done
 
 echo "[up] migrate to head"
-uv run alembic upgrade head >/dev/null
+uv run --group full alembic upgrade head >/dev/null
 
 echo "[up] API (uvicorn) + worker (arq) as separate processes"
-uv run uvicorn src.api.app:app --loop asyncio --host 127.0.0.1 --port 8011 >/tmp/osiris-api.log 2>&1 &
+uv run --group full uvicorn src.api.app:app --loop asyncio --host 127.0.0.1 --port 8011 >/tmp/osiris-api.log 2>&1 &
 echo $! > /tmp/osiris-api.pid
-uv run arq src.workers.arq_worker.WorkerSettings >/tmp/osiris-worker.log 2>&1 &
+uv run --group full arq src.workers.arq_worker.WorkerSettings >/tmp/osiris-worker.log 2>&1 &
 echo $! > /tmp/osiris-worker.pid
 
 echo "[up] done. API on http://127.0.0.1:8011  (logs: /tmp/osiris-{api,worker}.log)"

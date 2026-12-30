@@ -8,6 +8,7 @@ commit or mail number, a file path, a date, a list mark) is taken off, the first
 sentence that is too long is cut at a clause or a word, never in the middle of a word, with an ellipsis."""
 from __future__ import annotations
 
+import hashlib
 import re
 
 LIMIT = 110
@@ -205,19 +206,26 @@ def _strip_front(t: str, names: frozenset[str]) -> str:
     return t.strip()
 
 
+_SHORT_WORD = re.compile(r"(?:^|\s)(?:e\.g|i\.e|vs|etc|cf|no|approx|fig)$", re.I)
+_NEXT_LETTER = re.compile(r"\S")
+
+
 def _sentence_end(t: str, shortest: int = SHORTEST) -> int:
     """Where the first whole thought ends: at . ! or ? followed by a space and a capital, a digit, a quote or
     a bracket, not at a short word with a dot ("e.g.", "vs.") or in a number ("0.8 s")."""
-    at = 0
+    at = seen = quotes = 0
     for m in re.finditer(r"[.!?](?=\s|$)", t):
         end = m.end()
-        word = re.search(r"(\S+)$", t[:m.start()])
-        if word and re.fullmatch(r"(?:e\.g|i\.e|vs|etc|cf|no|approx|fig)", word.group(1).lower()):
+        # only what is new since the last mark is looked at: a long text without an end was read again
+        # from its first letter at every mark
+        quotes += t.count('"', seen, end)
+        seen = end
+        if _SHORT_WORD.search(t[max(0, m.start() - 8):m.start()]):
             continue
-        if t[:end].count('"') % 2:   # inside a quotation: the thought goes on to its closing mark
+        if quotes % 2:   # inside a quotation: the thought goes on to its closing mark
             continue
-        after = t[end:].lstrip()
-        if after and not re.match(r"[A-Z0-9\"'(\[‘“]", after):
+        after = _NEXT_LETTER.search(t, end)
+        if after and not re.match(r"[A-Z0-9\"'(\[‘“]", after.group(0)):
             continue
         if end - at < shortest or end < shortest:
             continue
@@ -289,8 +297,31 @@ def _thoughts(t: str, names: frozenset[str]) -> list[str]:
     return [x for x in out if x]
 
 
+# The same words have the same title: lists of hundreds of lines are asked for every few seconds, and working out their
+# titles held the console up for a second and more. Kept by the words' own number, never the words themselves.
+_KEPT: dict[tuple[object, ...], str] = {}
+_KEPT_MOST = 8192
+
+
 def line_title(text: object, headline: object = None, limit: int = LIMIT, names: frozenset[str] = frozenset(),
                commits: dict[str, str] | None = None, owed_here: bool = False) -> str:
+    """The title of a line (see _line_title), worked out once for the same words."""
+    words, head = str(text or ""), str(headline or "")
+    if commits and _HEX_RE.search(words):
+        return _line_title(words, head, limit, names, commits, owed_here)     # it can be the title of a commit
+    key = (hashlib.blake2b(f"{len(head)} {head}{words}".encode("utf8", "surrogatepass"), digest_size=16).digest(),
+           limit, names, owed_here, _seat_names())
+    title = _KEPT.get(key)
+    if title is None:
+        title = _line_title(words, head, limit, names, None, owed_here)
+        if len(_KEPT) >= _KEPT_MOST:
+            _KEPT.clear()
+        _KEPT[key] = title
+    return title
+
+
+def _line_title(text: object, headline: object = None, limit: int = LIMIT, names: frozenset[str] = frozenset(),
+                commits: dict[str, str] | None = None, owed_here: bool = False) -> str:
     """The title of a line: the headline where one was written, else the first thought of the text that names a
     subject or a job. `names` are the lower-case names of the people in the talk (a "Name:" in front of the
     words is taken off for them whatever follows). `commits` gives the own title of a commit by its hash, for a

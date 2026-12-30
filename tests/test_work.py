@@ -258,3 +258,6 @@ def test_the_login_of_this_computer_counts_as_the_operator(monkeypatch: pytest.M
     assert calls_on_operator("Operator: pick the colour of the door", "agent:ada") is True
     monkeypatch.setattr(getpass, "getuser", lambda: "sam")
     assert calls_on_operator("Pat: pick the colour of the door", "agent:ada") is False
+    for said in ("Operator approved on 29 December: a line whenever a door is painted", "Operator, 29 December: 'show the whole yard'",
+                 "Operator on 29 December: no door is painted twice"):
+        assert calls_on_operator(said, "agent:ada") is False, said      # a report, not a request

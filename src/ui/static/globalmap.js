@@ -14,8 +14,8 @@
  *   globalmapSync()   called whenever the page's frame is painted: puts the switch and the map there, or takes them away
  *   gmPlaces()        where everything stands (pure, tried under node)
  */
-const GM = { on: null, data: null, live: null, at: null, kept: new Map(), asked: 0, timer: 0, wait: 0, nodes: [], lines: [], by: {}, group: '', kind: '', who: '', point: '', inside: false, into: '', hover: null, view: null, move: 0, places: null, marks: [], failed: '' };
-const GM_VIEW = 'osiris.global.view', GM_PLACES = 'osiris.global.places', GM_HOURS = 14 * 24, GM_FLAT = 820, GM_YOU = 'operator';
+const GM = { on: null, days: null, refit: false, reading: false, data: null, live: null, at: null, kept: new Map(), asked: 0, timer: 0, wait: 0, nodes: [], lines: [], by: {}, group: '', kind: '', who: '', point: '', inside: false, into: '', hover: null, view: null, move: 0, places: null, marks: [], failed: '' };
+const GM_VIEW = 'osiris.global.view', GM_PLACES = 'osiris.global.places', GM_DAYS = 'osiris.global.days', GM_SPANS = [14, 30, 0], GM_KEPT = 200, GM_DAY = 864e5, GM_FLAT = 820, GM_YOU = 'operator';
 
 function gmTab() { return typeof MP !== 'undefined' && MP.open; }          // Global shows its Map, over the whole width (mappage.js)
 function gmTied() { return typeof TIE !== 'undefined' && !!TIE.ref; }       // one thing and its ties are what is drawn
@@ -97,19 +97,24 @@ function gmPlacesKept(projects, systems, forks) {
 }
 
 // ── From the answer to what is drawn ────────────────────────────────────────
-function gmBuild(d, places) {
+// `all` is the picture of now: who has no place of their own stands where they stand in it, so nothing moves while somebody goes through time.
+function gmBuild(d, places, all) {
+  all = all || d; var slots = function(list, id) { var at = {}; list.map(id).sort().forEach(function(k, i) { at[k] = i; }); return function(x, i) { return id(x) in at ? at[id(x)] : list.length + i; }; };
   var nodes = [], by = {}, end = Date.parse(d.until), low = {};
   var put = function(n) { nodes.push(n); by[n.id] = n; return n; };
   var age = function(at) { return at ? Math.max(0, (end - Date.parse(at)) / 864e5) : 99; };
   d.projects.forEach(function(p) { var at = places['p:' + p.name]; if (at) low[p.name.toLowerCase()] = put({ id: 'p:' + p.name, t: 'p', name: p.name, p: p, x: at.x, y: at.y, r: gmSize(p.things), age: age(p.last), homes: [] }); });
   d.systems.forEach(function(f) {
     var at = places['family:' + f.lead]; if (!at) return;
+    if (!(f.centre && f.centre.things) && !f.projects.some(function(p) { return low[p.toLowerCase()]; })) return;   // it was not there yet
     var n = put({ id: 'f:' + f.lead, t: 'f', name: f.name ? (typeof crewSystemName === 'function' ? crewSystemName(f.name) : f.name) : 'A system', f: f, x: at.x, y: at.y, r: 24, all: [] });
     f.projects.forEach(function(p) { var q = low[p.toLowerCase()]; if (q) { n.all.push(q); q.homes.push(n); } });
     if (f.centre) low[f.centre.name.toLowerCase()] = n;
   });
-  var X = nodes.map(function(n) { return n.x - n.r; }), Y = nodes.map(function(n) { return n.y + n.r; }), left = Math.min.apply(null, X.concat(0)), foot = Math.max.apply(null, Y.concat(0)) + 62, right = Math.max.apply(null, nodes.map(function(n) { return n.x + n.r; }).concat(0)), wide = Math.max(4, Math.floor((right - left) / 190));
-  d.quiet.slice().sort(function(a, b) { return a.name < b.name ? -1 : 1; }).forEach(function(p, i) { low[p.name.toLowerCase()] = low[p.name.toLowerCase()] || put({ id: 'p:' + p.name, t: 'q', name: p.name, p: p, x: left + 14 + (i % wide) * 190, y: foot + 26 + Math.floor(i / wide) * 25, r: 5, age: age(p.last), homes: [] }); });
+  var edge = all === d ? nodes : nodes.concat(all.projects.map(function(p) { var at = places['p:' + p.name]; return at ? { x: at.x, y: at.y, r: gmSize(p.things) } : { x: 0, y: 0, r: 0 }; }), all.systems.map(function(f) { var at = places['family:' + f.lead]; return at ? { x: at.x, y: at.y, r: 24 } : { x: 0, y: 0, r: 0 }; }));
+  var X = edge.map(function(n) { return n.x - n.r; }), Y = edge.map(function(n) { return n.y + n.r; }), left = Math.min.apply(null, X.concat(0)), foot = Math.max.apply(null, Y.concat(0)) + 62, right = Math.max.apply(null, edge.map(function(n) { return n.x + n.r; }).concat(0)), wide = Math.max(4, Math.floor((right - left) / 190));
+  var quietAt = slots(all.quiet, function(p) { return p.name; });
+  d.quiet.slice().sort(function(a, b) { return a.name < b.name ? -1 : 1; }).forEach(function(p, i) { i = quietAt(p, i); low[p.name.toLowerCase()] = low[p.name.toLowerCase()] || put({ id: 'p:' + p.name, t: 'q', name: p.name, p: p, x: left + 14 + (i % wide) * 190, y: foot + 26 + Math.floor(i / wide) * 25, r: 5, age: age(p.last), homes: [] }); });
   var around = {}, away = [], lead = {};
   nodes.forEach(function(n) { if (n.t === 'f' && !n.f.centre) lead[n.f.lead] = n; });
   d.agents.forEach(function(a) {
@@ -128,7 +133,9 @@ function gmBuild(d, places) {
     // who is not at work now stands inside the cloud, small: it is there because of a line
     gone.forEach(function(a) { var r = gmDice(a.id), w = r() * 6.283, R = home.r * (0.35 + 0.5 * r()); put({ id: a.id, t: 'a', name: a.name || 'An agent', a: a, home: home, x: home.x + Math.cos(w) * R, y: home.y + Math.sin(w) * R, r: 3.2, ox: Math.cos(w), oy: Math.sin(w), gone: true }); });
   });
-  away.sort(function(a, b) { return a.id < b.id ? -1 : 1; }).forEach(function(a, i) { put({ id: a.id, t: 'a', name: a.name || 'An agent', a: a, home: null, x: left + 14 + (i % (wide * 5)) * 30, y: foot + 34 + (Math.ceil(d.quiet.length / wide) + Math.floor(i / (wide * 5))) * 25, r: a.state ? 7 : 3.2, ox: 0, oy: 1, gone: !a.state }); });
+  var homes = {}; if (all !== d) { all.projects.concat(all.quiet).forEach(function(p) { homes[p.name.toLowerCase()] = 1; }); all.systems.forEach(function(f) { if (f.centre) homes[f.centre.name.toLowerCase()] = 1; else homes['by ' + f.lead] = 1; }); }
+  var awayAt = slots(all === d ? away : all.agents.filter(function(a) { return a.id !== GM_YOU && !homes['by ' + a.id] && !(a.project && homes[String(a.project).toLowerCase()]); }), function(a) { return a.id; });
+  away.sort(function(a, b) { return a.id < b.id ? -1 : 1; }).forEach(function(a, i) { i = awayAt(a, i); put({ id: a.id, t: 'a', name: a.name || 'An agent', a: a, home: null, x: left + 14 + (i % (wide * 5)) * 30, y: foot + 34 + (Math.ceil(all.quiet.length / wide) + Math.floor(i / (wide * 5))) * 25, r: a.state ? 7 : 3.2, ox: 0, oy: 1, gone: !a.state }); });
   var lines = d.lines.filter(function(l) { return by[l[0]] && by[l[1]]; }).map(function(l) { var a = by[l[0]], b = by[l[1]]; return { a: a, b: b, n: l[2], last: l[3], mx: (a.x + b.x) / 2 - (b.y - a.y) * 0.13, my: (a.y + b.y) / 2 + (b.x - a.x) * 0.13 }; });
   return { nodes: nodes, by: by, lines: lines, quiet: d.quiet.length ? { x: left, y: foot, n: d.quiet.length } : null };
 }
@@ -165,27 +172,51 @@ function gmFilter() {
 }
 
 // ── Reading ─────────────────────────────────────────────────────────────────
-function gmUrl(at) { return '/map/global' + (at ? '?until=' + encodeURIComponent(new Date(at).toISOString()) : ''); }
+// How far back Global looks: 14 days by the hour, 30 days or all of it by the day (a day of the server's, which counts in UTC).
+function gmDays() { if (GM.days === null) { var d = gmStore(GM_DAYS); GM.days = GM_SPANS.indexOf(d) >= 0 ? d : GM_SPANS[0]; } return GM.days; }
+function gmUnit() { return gmDays() === 14 ? 36e5 : GM_DAY; }
+function gmSteps() { var d = gmDays(); if (d) return d * GM_DAY / gmUnit(); var first = GM.live && Date.parse(GM.live.first); return first ? Math.max(1, Math.floor(Date.now() / GM_DAY) - Math.floor(first / GM_DAY)) : 1; }
+// the end of the hour or day that lies so many steps back; nothing for now
+function gmStepAt(back) { var u = gmUnit(); return back ? Math.floor(Date.now() / u) * u - (back - 1) * u : null; }
+function gmStepOf(at) { var u = gmUnit(); return at ? Math.round((Math.floor(Date.now() / u) * u - at) / u) + 1 : 0; }
+function gmDate(at) { var d = new Date(at), o = { day: 'numeric', month: 'long', timeZone: 'UTC' }; if (d.getUTCFullYear() !== new Date().getUTCFullYear()) o.year = 'numeric'; return d.toLocaleDateString([], o); }
+// What `new` and the lines count, in words: all of the time that is chosen, up to the time that is shown.
+function gmSpan() { var s = GM.data && Date.parse(GM.data.since); return !s ? '' : GM.at ? ' from ' + gmDate(s) + ' to ' + gmDate(GM.at - 1) : ' since ' + gmDate(s); }
+function gmTimeKey(at) { return gmDays() + '|' + (at || 0); }
+function gmUrl(at) { return '/map/global?days=' + gmDays() + (at ? '&until=' + encodeURIComponent(new Date(at).toISOString()) : ''); }
+function gmKeep(key, got) { GM.kept.set(key, got); if (GM.kept.size > GM_KEPT) GM.kept.delete(GM.kept.keys().next().value); }
+// Another length: the picture stands until the new one is there.
+function gmSpanSet(days) { if (GM_SPANS.indexOf(days) < 0 || days === gmDays()) return; GM.days = days; gmStore(GM_DAYS, days); GM.at = null; GM.live = null; GM.refit = true; GM.kept.clear(); clearTimeout(GM.wait); gmTimeRow(); gmRead(null); }
+// The single days are read one after another once somebody takes the slider, the newest first, so that dragging finds them here.
+async function gmDaysAhead() {
+  if (gmUnit() !== GM_DAY || GM.reading || GM.inside) return; GM.reading = true; var days = gmDays(), n = Math.min(gmSteps(), GM_KEPT - 10);
+  try {
+    for (var i = 1; i <= n && GM.days === days && gmShown() && !GM.inside; i++) {
+      var at = gmStepAt(i), key = gmTimeKey(at); if (GM.kept.has(key)) continue;
+      var got = await netJson(gmUrl(at)); if (GM.days !== days) break; gmKeep(key, got); if (GM.at === at && GM.data !== got) gmTake(got, at);
+    }
+  } catch (e) { /* the day that is wanted is read by itself */ } finally { GM.reading = false; }
+}
 async function gmRead(at) {
-  var mine = ++GM.asked, key = at || 0, had = at && GM.kept.get(key);
+  var mine = ++GM.asked, key = gmTimeKey(at), had = at && GM.kept.get(key);
   if (had) { gmTake(had, at); return; }
   try {
     var got = await netJson(gmUrl(at));
-    if (at) { GM.kept.set(key, got); if (GM.kept.size > 60) GM.kept.delete(GM.kept.keys().next().value); }
+    if (at && key === gmTimeKey(at)) gmKeep(key, got);
     if (mine !== GM.asked || GM.at !== at) return;
     GM.failed = ''; gmTake(got, at);
     if (!at && got.renewing) { clearTimeout(GM.again); GM.again = setTimeout(function() { if (gmShown() && !GM.at) gmRead(null); }, 2500); }
   } catch (e) { if (mine === GM.asked) { GM.failed = 'The map could not be read just now. This tries again by itself.'; gmSay(); } }
 }
 function gmTake(got, at) {
-  var first = !GM.data; GM.data = got; if (!at) GM.live = got; if (GM.inside || gmTied()) return;
+  var first = !GM.data; GM.data = got; if (!at) { if (GM.live && GM.live.since !== got.since) GM.kept.clear(); GM.live = got; gmTimeRow(); } if (GM.inside || gmTied()) return;
   if (!GM.places || !at) GM.places = gmPlacesKept(got.projects, got.systems, got.forks);
   else { var missing = got.projects.some(function(p) { return !GM.places['p:' + p.name]; }); if (missing) GM.places = Object.assign({}, gmPlaces(got.projects, got.systems, gmStore(GM_PLACES) || {}, got.forks), GM.places); }
   var some = typeof mpOnly === 'function' ? mpOnly(got) : got, open = GM.quietOpen || some !== got;   // chosen by name: then it is drawn
-  var b = gmBuild(open ? some : gmUnquiet(some), gmSpread(some, GM.places)); GM.nodes = b.nodes; GM.by = b.by; GM.lines = b.lines; GM.quiet = b.quiet; GM.hearing = null;
+  var now = at && GM.live ? (typeof mpOnly === 'function' ? mpOnly(GM.live) : GM.live) : some, b = gmBuild(open ? some : gmUnquiet(some), gmSpread(now, GM.places), now === some ? null : open ? now : gmUnquiet(now)); GM.nodes = b.nodes; GM.by = b.by; GM.lines = b.lines; GM.quiet = b.quiet; GM.hearing = null;
   if (GM.hover) GM.hover = GM.by[GM.hover.id] || null;
   if (GM.into && !GM.by[GM.into]) GM.into = '';
-  if (first || !GM.view) gmFit(true);
+  if (first || !GM.view || (GM.refit && !at && !GM.into)) gmFit(true); if (!at) GM.refit = false;   // more people may stand at the edge of a longer time
   gmBar(); gmSay(); gmDraw();
 }
 
@@ -225,29 +256,30 @@ function gmOn(chat) {
   if (GM.live && !own) gmTake(GM.live, null); else gmSay();   // what was read before stands at once, and is read again
   if (!own) gmRead(null); clearInterval(GM.timer); GM.timer = setInterval(function() { if (!gmShown() || gmTied()) return; if (IM.name) imRead(); else if (!GM.at && !gmOwn()) gmRead(null); }, 15000);
 }
-// The slider: fourteen days for all projects; for one project the days that are chosen beside it.
+// The slider, for the days that are chosen beside it: of all projects, or of the one that is looked into.
 function gmTimeRow() {
   var row = document.getElementById('gm-time'); if (row) row.hidden = gmTied();   // ties are as they are now
-  var inside = !!IM.name, hours = inside ? imHours() : GM_HOURS, key = inside + '|' + (inside ? IM.days : '') + '|' + hours + '|' + (inside ? IM.name + '|' + (IM.data && IM.data.ended) + imWider() : ''); if (!row) return; if (GM.timed === key) return; GM.timed = key;
+  var inside = !!IM.name, hours = inside ? imHours() : gmSteps(), from = !inside && GM.live ? gmDate(Date.parse(GM.live.since)) : '', key = inside + '|' + (inside ? IM.days : gmDays() + from) + '|' + hours + '|' + (inside ? IM.name + '|' + (IM.data && IM.data.ended) + imWider() : ''); if (!row) return; if (GM.timed === key) return; GM.timed = key;
   var held = row.contains(document.activeElement) && document.activeElement.dataset.id, at = inside ? null : GM.at;
-  row.innerHTML = (inside ? '<div class="gm-seg" role="group" aria-label="How far back">' + IM_SPANS.map(function(d) { return '<button type="button" data-gm="days" data-id="' + d + '" aria-pressed="' + (d === IM.days && !imWider()) + '">' + (d === 0 ? 'All' : d === 1 ? '1 day' : d + ' days') + '</button>'; }).join('') + '</div>' : '<span>14 days ago</span>') +
+  row.innerHTML = '<div class="gm-seg" role="group" aria-label="How far back">' + (inside ? IM_SPANS : GM_SPANS).map(function(d) { return '<button type="button" data-gm="days" data-id="' + d + '" aria-pressed="' + (inside ? d === IM.days && !imWider() : d === gmDays()) + '">' + (d === 0 ? 'All' : d === 1 ? '1 day' : d + ' days') + '</button>'; }).join('') + '</div>' + (inside ? '' : '<span id="gm-from">' + gmText(from) + '</span>') +
     '<input type="range" id="gm-range" min="0" max="' + hours + '" step="1" value="' + hours + '" aria-label="Time"><output id="gm-when" for="gm-range">Now</output><button type="button" id="gm-now" class="gm-chip" data-gm="now" hidden>Back to now</button>';
-  var r = document.getElementById('gm-range'); r.oninput = function() { gmTime(hours - Number(r.value)); };
+  var r = document.getElementById('gm-range'); r.oninput = function() { gmTime(hours - Number(r.value)); }; if (!inside) r.onpointerdown = r.onfocus = gmDaysAhead;
   gmWhen(null);
-  if (at) { r.value = hours - Math.round((Date.now() - at) / 36e5); gmWhen(at); }
+  if (at) { r.value = hours - gmStepOf(at); gmWhen(at); }
   if (held) row.querySelectorAll('[data-id]').forEach(function(b) { if (b.dataset.id === held) b.focus({ preventScroll: true }); });
 }
 function gmWhen(at) {
   var rests = !at && GM.inside && IM.data && IM.data.ended;   // nothing came after that day
-  document.getElementById('gm-when').textContent = at ? new Date(at).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : rests ? imDate(rests) : 'Now';
+  document.getElementById('gm-when').textContent = at && !GM.inside && gmUnit() === GM_DAY ? gmDate(at - 1) : at ? new Date(at).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : rests ? imDate(rests) : 'Now';
   document.getElementById('gm-now').hidden = !at;
 }
 function gmTime(hoursAgo) {
   if (GM.inside) { imTime(hoursAgo); gmWhen(IM.at); return; } if (gmOwn()) return;
-  var t = new Date(); t.setMinutes(0, 0, 0); GM.at = hoursAgo ? t.getTime() - (hoursAgo - 1) * 36e5 : null;
+  GM.at = gmStepAt(hoursAgo);
   gmWhen(GM.at);
   clearTimeout(GM.wait); if (!GM.at && GM.live) gmTake(GM.live, null);
-  GM.wait = setTimeout(function() { gmRead(GM.at); }, GM.kept.has(GM.at) ? 0 : 60);
+  if (GM.at && GM.kept.has(gmTimeKey(GM.at))) { gmRead(GM.at); return; }
+  GM.wait = setTimeout(function() { gmRead(GM.at); }, 60);
 }
 function gmNode() { return GM.into ? GM.by[GM.into] : null; }
 // The ways Global is shown: one row, also above the drawing of every dot.
@@ -303,13 +335,13 @@ function gmAgo(at) { return at && typeof homeAgo === 'function' ? homeAgo(at, ty
 function gmTipHtml(n) {
   if (n.t === 'k') return tieTipHtml(n);
   if (n.t === 'i') return imTipHtml(n); if (n.mine) return imAgentHtml(n);
-  if (n.line) { var l = n.line; return '<b>' + gmText(l.a.name) + ' and ' + gmText(l.b.name) + '</b><span>' + gmMany(l.n, 'message') + ', the last ' + gmText(gmAgo(l.last)) + '</span>'; }
+  if (n.line) { var l = n.line; return '<b>' + gmText(l.a.name) + ' and ' + gmText(l.b.name) + '</b><span>' + gmMany(l.n, 'message') + gmSpan() + ', the last ' + gmText(gmAgo(l.last)) + '</span>'; }
   if (n.t === 'p' || n.t === 'q') {
     var f = gmFilter(), g = f.group && GM.data.groups.find(function(x) { return x.key === f.group; }), part = g && n.p.kinds ? gmCount(gmShare(n.p, f.kinds).n) + ' in ' + g.name + ' of ' : '';
-    return '<b>' + gmText(n.name) + '</b><span>' + part + gmMany(n.p.things, 'thing') + ', ' + gmCount(n.p.new) + ' of them new in the seven days before' + (n.p.last ? '. Last moved ' + gmText(gmAgo(n.p.last)) : '') + '</span>' + (GM.data.forks || []).filter(function(f) { return f[0] === n.name || f[1] === n.name; }).map(function(f) { return '<span>' + (f[0] === n.name ? 'Grew out of ' + gmText(f[1]) : gmText(f[0]) + ' grew out of it') + '</span>'; }).join('') + (n.homes.length > 1 ? '<span>Led by ' + n.homes.map(function(h) { return gmText(h.name); }).join(' and ') + '</span>' : '');
+    return '<b>' + gmText(n.name) + '</b><span>' + part + gmMany(n.p.things, 'thing') + ', ' + gmCount(n.p.new) + ' of them new' + gmSpan() + (n.p.last ? '. Last moved ' + gmText(gmAgo(n.p.last)) : '') + '</span>' + (GM.data.forks || []).filter(function(f) { return f[0] === n.name || f[1] === n.name; }).map(function(f) { return '<span>' + (f[0] === n.name ? 'Grew out of ' + gmText(f[1]) : gmText(f[0]) + ' grew out of it') + '</span>'; }).join('') + (n.homes.length > 1 ? '<span>Led by ' + n.homes.map(function(h) { return gmText(h.name); }).join(' and ') + '</span>' : '');
   }
   if (n.t === 'f') return '<b>' + gmText(n.name) + '</b><span>A system of ' + gmMany(n.all.length, 'project') + ': ' + n.all.map(function(p) { return gmText(p.name); }).join(', ') + '</span>';
-  if (n.t === 'y') return '<b>You</b><span>' + gmMany(GM.lines.filter(function(l) { return l.a === n || l.b === n; }).length, 'agent') + ' wrote with you</span>';
+  if (n.t === 'y') return '<b>You</b><span>' + gmMany(GM.lines.filter(function(l) { return l.a === n || l.b === n; }).length, 'agent') + ' wrote with you' + gmSpan() + '</span>';
   var row = n.a.session && typeof talkSessions === 'function' ? talkSessions().find(function(s) { return s.id === n.a.session; }) : null;
   return '<b>' + gmText(n.name) + '</b><span>' + (GM.at ? '' : gmState(n.a.state)) + (n.a.project ? (GM.at ? '' : ', ') + gmText(n.a.project) : '') + '</span>' + (!GM.at && row && row.line ? '<span>' + gmText(row.line) + '</span>' : '');
 }
@@ -340,7 +372,7 @@ function gmSay() {
   else if (n) {
     var things = n.p || n.f.centre || null, groups = n.p && n.p.kinds ? GM.data.groups.map(function(g) { return { name: g.name, n: gmShare(n.p, g.kinds).n }; }).filter(function(g) { return g.n; }) : [];
     html = (gmTab() ? '' : '<div class="gm-path"><button type="button" class="gm-word" data-gm="out">Global</button>' + (n.homes || []).slice(0, 1).map(function(h) { return '<span aria-hidden="true">/</span><button type="button" class="gm-word" data-gm="into" data-id="' + gmText(h.id) + '">' + gmText(h.name) + '</button>'; }).join('') + '<span aria-hidden="true">/</span><b>' + gmText(n.name) + '</b></div>') +
-      (n.t === 'f' ? '<p>' + gmMany(n.all.length, 'project') + ' led from one place, ' + gmMany(n.all.reduce(function(s, p) { return s + p.p.things; }, 0), 'thing') + '</p>' : '<p>' + gmMany(things.things, 'thing') + ', ' + gmCount(things.new) + ' new in the seven days before</p>') +
+      (n.t === 'f' ? '<p>' + gmMany(n.all.length, 'project') + ' led from one place, ' + gmMany(n.all.reduce(function(s, p) { return s + p.p.things; }, 0), 'thing') + '</p>' : '<p>' + gmMany(things.things, 'thing') + ', ' + gmCount(things.new) + ' new' + gmText(gmSpan()) + '</p>') +
       (n.t === 'f' ? '<div class="gm-list">' + n.all.slice().sort(function(a, b) { return b.p.things - a.p.things; }).map(function(p) { return '<button type="button" class="gm-row" data-gm="into" data-id="' + gmText(p.id) + '"><span>' + gmText(p.name) + '</span><i>' + gmCount(p.p.things) + '</i></button>'; }).join('') + '</div>' : '') +
       (groups.length ? '<dl>' + groups.map(function(g) { return '<div><dt>' + gmText(g.name) + '</dt><dd>' + gmCount(g.n) + '</dd></div>'; }).join('') + '</dl>' : '') +
       (n.t === 'f' ? '' : '<button type="button" class="gm-open" data-gm="open" data-id="' + gmText(n.name) + '">Open ' + gmText(n.name) + '</button>');
@@ -613,7 +645,7 @@ function gmClick(e) {
     case 'hear': gmHear(id); break;
     case 'quiet': GM.quietOpen = !GM.quietOpen; gmTake(GM.data, GM.at); gmFit(false); var qb = document.querySelector('#gm-apart [data-gm="quiet"]'); if (qb) qb.focus({ preventScroll: true }); break;
     case 'apart': tbApartShow(id); break;
-    case 'days': imDays(Number(id)); break;
+    case 'days': if (GM.inside || IM.name) imDays(Number(id)); else gmSpanSet(Number(id)); break;
     case 'out': gmInto(''); break;
     case 'into': gmInto(id); break;
     case 'open': talkOpenProject(id, false); break;
@@ -628,4 +660,4 @@ if (typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', function() { if (gmShown() && !gmTied()) { if (IM.name) imRead(); else if (!GM.at && !gmOwn()) gmRead(null); } });
   if (window.matchMedia) matchMedia('(max-width: 720px)').addEventListener('change', function() { if (!gmPage()) return; globalmapSync(); if (gmPage() !== '*' && typeof overviewPaint === 'function') overviewPaint(); });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { GM, gmOwn, gmApart, gmKinds, gmKindsHtml, gmPlaces, gmBuild, gmShare, gmLit, gmLineLit, gmFilter, gmTipHtml, gmSize, gmAt, gmUrl, gmNext, gmGroups, gmSeldom, gmTab };
+if (typeof module !== 'undefined' && module.exports) module.exports = { GM, gmOwn, gmApart, gmKinds, gmKindsHtml, gmPlaces, gmBuild, gmShare, gmLit, gmLineLit, gmFilter, gmTipHtml, gmSize, gmAt, gmUrl, gmDays, gmSteps, gmStepAt, gmStepOf, gmSpan, gmNext, gmGroups, gmSeldom, gmTab };

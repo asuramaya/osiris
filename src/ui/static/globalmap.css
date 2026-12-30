@@ -44,6 +44,7 @@
 .gm-open:hover { background: var(--chip-hover); }
 .gm-time { flex: none; display: flex; align-items: center; gap: 12px; padding: 6px var(--talk-gap, 20px); border-top: 1px solid var(--border); color: var(--muted); font-size: 13px; min-height: 46px; box-sizing: border-box; }
 .gm-time[hidden] { display: none; }
+#gm-now[hidden] { display: inline-flex; visibility: hidden; }   /* its room is kept: the slider never changes its length under the hand */
 .gm-time input { flex: 1; min-width: 80px; height: 32px; accent-color: var(--blue); }
 .gm-time output { min-width: 150px; text-align: right; color: var(--text); font-variant-numeric: tabular-nums; }
 @media (max-width: 720px) {
@@ -52,7 +53,7 @@
   .gm-bar .gm-chip, .gm-seg button { min-height: 36px; }
   .ov-global .tb-chips { display: none; }   /* they stand in the bar */
   .gm-time { flex-wrap: wrap; gap: 4px 10px; padding: 4px 12px; } .gm-time .gm-seg { flex: 1 1 100%; } .gm-time .gm-seg button { flex: 1; padding: 4px 2px; }
-  .gm-time output { min-width: 0; } .gm-time > span { font-size: 12px; }
+  .gm-time input { order: 1; flex: 1 1 100%; } .gm-time > span, .gm-time output, #gm-now { order: 2; } .gm-time output { min-width: 78px; margin-left: auto; } .gm-time > span { font-size: 12px; }
 }
 /* the list that says the same as the picture is read out, not seen */
 .gm-hear { position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

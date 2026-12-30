@@ -376,7 +376,7 @@ function chinKey(e) {
 }
 // On a phone the bar steps aside while a text field has the keyboard.
 function chinKeyboard() {
-  var a = document.activeElement, typing = !!a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && !(a.type === 'checkbox' || a.type === 'radio' || a.type === 'button');
+  var a = document.activeElement, typing = !!a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && !(a.type === 'checkbox' || a.type === 'radio' || a.type === 'button' || a.type === 'range');
   chinEl('chin').classList.toggle('chin-typing', typing && !!window.matchMedia && window.matchMedia('(pointer: coarse)').matches && !CHIN.sheet);
 }
 if (typeof document !== 'undefined') {

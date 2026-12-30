@@ -63,7 +63,7 @@ step "0. prerequisites present" "git --version && uv --version && docker --versi
 
 mkdir -p /work
 step "1. clone + dependencies" \
-  "cd /work && git clone '$STRANGER_SOURCE' osiris && cd osiris && uv sync"
+  "cd /work && git clone '$STRANGER_SOURCE' osiris && cd osiris && uv sync --group full"
 
 step "2. substrate — postgres + redis containers" \
   "docker run -d --name osiris-pg -e POSTGRES_USER=osiris -e POSTGRES_PASSWORD=osiris \

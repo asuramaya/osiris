@@ -52,7 +52,7 @@ function homeLoad() {
 async function homeRead() {
   // both reads at once, through the helper that survives a dropped network (netget.js): the second
   // used to wait for the first, and the first screen waited for both
-  var get = typeof netSide === 'function' ? netSide : typeof netFetch === 'function' ? netFetch : fetch, prevStartable = (typeof HOME_DATA !== 'undefined' && HOME_DATA && HOME_DATA.startable) || null;
+  var get = typeof netHeld === 'function' ? netHeld : typeof netFetch === 'function' ? netFetch : fetch, prevStartable = (typeof HOME_DATA !== 'undefined' && HOME_DATA && HOME_DATA.startable) || null;
   var seats = !prevStartable || Date.now() - HOME_SEATS_AT > HOME_SEATS_EVERY;
   if (seats) HOME_SEATS_AT = Date.now();
   var startable = seats ? get('/home/startable').then(function(st) { return st.ok ? st.json() : null; }).catch(function() { return null; }) : Promise.resolve({ seats: prevStartable });

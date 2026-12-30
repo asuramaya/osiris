@@ -409,7 +409,7 @@ async def list_conversations(
     for r in page:
         every |= {a for a in [*r["senders"], *r["readers"], *(r["members"] or [])] if a}
     key = await keys_of(pool, every)
-    items = []
+    peoples = {}
     for r in page:
         heard = [*r["senders"], *r["readers"], *(r["members"] or [])]
         seats = [key[a] for a in heard if a]
@@ -417,13 +417,20 @@ async def list_conversations(
         # (a "pair" is two projects: the people of it are those who wrote and read in it)
         people = (_people(names, r["pair"].split("|")) if r["pair"] and r["kind"] != "pair"
                   else _people(names, seats))
+        peoples[r["id"]] = people
+    # beside the loop, as in talks.list_talks
+    said = await asyncio.to_thread(lambda: {
+        r["id"]: (_first_line(r["body"]), line_title(
+            r["body"], names=frozenset(p.lower() for p in peoples[r["id"]]))) for r in page})
+    items = []
+    for r in page:
+        text, line = said[r["id"]]
         items.append({
             "id": r["id"], "title": titles[r["id"]], "kind": r["kind"] or "private",
             **({"pair": r["pair"]} if r["kind"] == "pair" else {}),
             "project": r["cproject"] or (r["projects"] or [None])[0], "state": r["state"] or "open",
-            "people": people,
-            "last": {"from": names.of(r["from_agent"]), "text": _first_line(r["body"]),
-                     "line": line_title(r["body"], names=frozenset(p.lower() for p in people)),
+            "people": peoples[r["id"]],
+            "last": {"from": names.of(r["from_agent"]), "text": text, "line": line,
                      "at": r["created_at"].isoformat(), "event": r["last_event"]},
             "waiting": wait.get(r["id"], []), "count": r["count"], "events": r["events"],
             "waits_for_you": sum(w.get("asks", 1) for w in wait.get(r["id"], [])

@@ -117,13 +117,46 @@ def test_a_name_is_text_and_a_line_over_a_cloud_can_be_read_while_a_press_goes_t
       return {tip:g.gmTipHtml(b.nodes[0]),line:g.gmTipHtml(n),under:n.under&&n.under.t,far:g.gmAt(9999,9999),ask:[g.gmUrl(null),g.gmUrl(Date.UTC(2026,11,20,10))]};""")
     assert "<img" not in got["tip"] and "B<b>" not in got["line"] and "5 messages" in got["line"]
     assert got["under"] == "p" and got["far"] is None
-    assert got["ask"] == ["/map/global", "/map/global?until=2026-12-20T10%3A00%3A00.000Z"]
+    assert got["ask"] == ["/map/global?days=14", "/map/global?days=14&until=2026-12-20T10%3A00%3A00.000Z"]
+
+
+@needs_node
+def test_the_slider_goes_by_the_hour_for_fourteen_days_and_by_the_day_from_the_first_one() -> None:
+    got = _run("""
+      Date.now=()=>Date.UTC(2026,11,20,15,30); const iso=t=>t&&new Date(t).toISOString().slice(0,16), out={};
+      g.GM.live={first:'2026-06-29T00:00:00+00:00'};
+      for(const days of [14,30,0]){ g.GM.days=days; const n=g.gmSteps(); out[days]=[n,g.gmStepAt(0),iso(g.gmStepAt(1)),iso(g.gmStepAt(n)),[1,5,n].map(k=>g.gmStepOf(g.gmStepAt(k))),g.gmUrl(null)]; }
+      g.GM.live={first:'2026-12-20T00:00:00+00:00'}; out.today=g.gmSteps();
+      g.GM.data=D({since:'2026-06-29T00:00:00+00:00'}); out.now=g.gmSpan(); g.GM.at=Date.UTC(2026,7,4); out.then=g.gmSpan(); g.GM.at=null;
+      return out;""")
+    assert got["14"] == [336, None, "2026-12-20T15:00", "2026-12-06T16:00", [1, 5, 336], "/map/global?days=14"]
+    assert got["30"] == [30, None, "2026-12-20T00:00", "2026-11-21T00:00", [1, 5, 30], "/map/global?days=30"]
+    # the furthest step is the end of the first day, so something stands there
+    assert got["0"] == [174, None, "2026-12-20T00:00", "2026-06-30T00:00", [1, 5, 174], "/map/global?days=0"]
+    assert got["today"] == 1 and "29" in got["now"] and "since" in got["now"]
+    assert "29" in got["then"] and "3" in got["then"] and "from" in got["then"]      # the last whole day that is shown
+
+
+@needs_node
+def test_going_through_time_moves_nobody_and_draws_nobody_who_was_not_there() -> None:
+    got = _run("""
+      const all=[P('Big',900),P('late',400),P('own',300)], sys=[F('seat:l','Shed',['late'])];
+      const agents=[A('seat:a','Ada','Big'),A('seat:m','Mo',null),A('seat:n','Nu',null),A('seat:z','Zed',null)];
+      const now=D({projects:all,systems:sys,agents,quiet:[P('q1',2),P('q2',2)]}), places=g.gmPlaces(all,sys,{});
+      const was=D({projects:[P('Big',20)],systems:sys,agents:[agents[0],agents[2]],quiet:[P('q2',1)]});
+      const a=g.gmBuild(now,places), b=g.gmBuild(was,places,now), at=(m,id)=>m.by[id]&&[m.by[id].x,m.by[id].y];
+      return {there:b.nodes.map(n=>n.id).sort(),same:['p:Big','seat:n','p:q2'].map(id=>JSON.stringify(at(a,id))===JSON.stringify(at(b,id))),size:[a.by['p:Big'].r,b.by['p:Big'].r]};""")
+    assert got["there"] == ["p:Big", "p:q2", "seat:a", "seat:n"]        # neither the later project nor its system
+    assert got["same"] == [True, True, True] and got["size"][0] > got["size"][1]
 
 
 def test_the_page_loads_it_and_a_project_on_a_narrow_screen_keeps_its_table() -> None:
     index, frame = (_STATIC / "index.html").read_text(), (_STATIC / "conversation.js").read_text()
     assert index.count("/ui/globalmap.js") == 1 and index.count("/ui/globalmap.css") == 1
     assert "globalmapSync()" in frame
+    # nothing around the slider changes its size while it is drawn: its button keeps its room, and no keyboard comes up for it
+    assert "#gm-now[hidden] { display: inline-flex; visibility: hidden; }" in (_STATIC / "globalmap.css").read_text()
+    assert "a.type === 'range'" in (_STATIC / "chin.js").read_text().split("function chinKeyboard")[1][:400]
     script, style = (_STATIC / "globalmap.js").read_text(), (_STATIC / "globalmap.css").read_text()
     assert "(GM.on || gmTab()) : !!gmOwn()" in script and ".gm-bar:not(.gm-all) { display: none; }" in style   # on a phone a project keeps its table
     assert all(int(n) >= 11 for n in re.findall(r"font-size: (\d+)px", style)) and "border-left" not in style

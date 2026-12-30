@@ -451,15 +451,15 @@ async def test_a_post_that_only_reads_keeps_the_kept_answers_and_a_write_clears_
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 5)),
                                  base_url="http://127.0.0.1:8011", timeout=60) as c:
         await c.get("/needs")
-        kept = app.state.warm.computed
+        kept = app.state.warm._gen           # counts what was thrown away; a busy computer reads afresh by itself in between
         spec = {"spec": {"op": "function", "name": "backup_status", "args": {}}, "name": "x"}
         await c.post("/compositions/run-spec", json=spec, headers={"origin": "http://127.0.0.1:8011"})
         await c.post("/home/visit", json={"page": "agents"})
         await c.get("/needs")
-        assert app.state.warm.computed == kept               # the second read was the kept one
+        assert app.state.warm._gen == kept               # nothing was thrown away
         await c.post("/console/list", json={"list": {}}, headers={"origin": "http://127.0.0.1:8011"})
         await c.get("/needs")
-        assert app.state.warm.computed > kept                # a write: read afresh
+        assert app.state.warm._gen > kept                # a write: read afresh
     await app.state.warm.close()
 
 

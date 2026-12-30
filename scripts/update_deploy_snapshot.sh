@@ -42,7 +42,7 @@ else
     git -C "$REPO_ROOT" worktree add --quiet --detach "$SNAPSHOT_DIR" "$SHA"
 fi
 
-( cd "$SNAPSHOT_DIR" && uv sync --quiet )
+( cd "$SNAPSHOT_DIR" && uv sync --quiet --group full )
 
 SHIM="$SNAPSHOT_DIR/.venv/bin/osiris"
 if [ ! -x "$SHIM" ]; then

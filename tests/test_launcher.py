@@ -46,8 +46,8 @@ def _run(tmp_path: Path, record: dict[str, object] | None,
 @pytest.mark.parametrize("record, flags", [
     (None, "--no-default-groups"),                                    # nothing set up yet
     ({"worker": False, "profile": "core"}, "--no-default-groups"),    # a small install
-    ({"worker": True, "profile": "core"}, ""),                        # with a worker: all
-    ({"worker": False, "profile": "full"}, ""),                       # the full tool set: all
+    ({"worker": True, "profile": "core"}, "--group full"),            # with a worker: all
+    ({"worker": False, "profile": "full"}, "--group full"),           # the full tool set: all
 ])
 def test_the_launcher_asks_uv_for_the_set_this_install_has(
         tmp_path: Path, record: dict[str, object] | None, flags: str) -> None:
@@ -82,7 +82,7 @@ def test_an_old_record_is_read_the_same_way_by_the_launcher_and_by_setup(
     from src.installer import _has_worker, group_flags
     asked, _, _ = _run(tmp_path, record)
     expect = group_flags(_has_worker(record, False), "core")
-    assert ("--no-default-groups" in asked) == bool(expect)
+    assert ("--no-default-groups" in asked) == (expect == ["--no-default-groups"])
 
 
 def test_the_launcher_is_executable() -> None:
@@ -100,11 +100,11 @@ def test_the_missing_package_sentence_names_the_command_of_that_install(
             need("surely_not_installed_pkg", "Doing the thing")
         return str(exc.value)
 
-    assert "`uv sync`" in said()                               # no record: our own checkout
+    assert "`uv sync --group full`" in said()                  # no record: our own checkout
     (state / "setup.json").write_text(json.dumps({"worker": False, "profile": "core"}))
     assert "`./osiris setup --with-worker`" in said()          # a small install
     (state / "setup.json").write_text(json.dumps({"worker": True}))
-    assert "`uv sync`" in said()
+    assert "`uv sync --group full`" in said()
 
 
 def test_no_message_of_ours_tells_a_stranger_to_type_uv_run_osiris() -> None:

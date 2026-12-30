@@ -12,7 +12,7 @@ You need Linux or macOS, Docker, and [uv](https://docs.astral.sh/uv/) (it brings
 ```bash
 git clone https://github.com/asuramaya/osiris.git
 cd osiris
-uv sync
+uv sync --group full
 ```
 
 To run Osiris itself, follow [`docs/INSTALL.md`](docs/INSTALL.md). The tests do not need a running
@@ -28,8 +28,9 @@ uv run mypy --strict src
 uv run pytest
 ```
 
-`scripts/check_all.sh` runs all three. The same checks on GitHub are started by hand; they do not run
-by themselves on a pull request.
+`scripts/check_all.sh` runs all three. The tests run on the maintainer's own computer, not on GitHub: runs there
+cost money, so GitHub asks for no test check before a pull request is merged. The same checks on GitHub are
+started by hand when they are wanted.
 
 While you work, run only the test files you touch, for example `uv run pytest tests/test_home.py`.
 The whole set takes long.

@@ -219,4 +219,32 @@ def test_opening_the_map_builds_its_lines_once_whatever_asks_for_them() -> None:
       process.stdout.write(JSON.stringify(out));
     """, None)
     assert got == {"once": ["new"], "unasked": 0, "failed": True, "after": ["after"]}
-    assert "linesOnce(() => { buildScene(nodes, edges); fitToNodes(nodes); });" in _JS
+
+
+def test_the_points_are_painted_before_the_lines_are_built() -> None:
+    held = "  function linesAfterPoints(work) {" + _body(
+        "  function linesAfterPoints(work) {") + "\n  }\n"
+    got = _node("""
+      let linesHeld = false, linesAsked = false, left = false, idToNode = ["now"], edges = [];
+      const did = [], frames = [], later = [];
+      const requestAnimationFrame = (f) => frames.push(f), setTimeout = (f) => later.push(f);
+      function buildEdgeLines(nodes) {
+        if (linesHeld) { linesAsked = true; return; }
+        did.push("lines of " + nodes[0]);
+      }
+      """ + held + """
+      linesAfterPoints(() => { did.push("points"); buildEdgeLines(idToNode); });
+      buildEdgeLines(idToNode);            // asked again before the picture stands
+      did.push("painted"); frames.shift()(); did.push("next"); idToNode = ["new"]; later.shift()();
+      buildEdgeLines(["after"]);
+      const out = { did: did.slice() }; did.length = 0;
+      // the page was left before the lines came: none are built, and nothing stays held
+      linesAfterPoints(() => buildEdgeLines(idToNode)); left = true;
+      frames.shift()(); later.shift()(); out.left = did.slice(); out.held = linesHeld;
+      try { linesAfterPoints(() => { throw new Error("x"); }); }
+      catch (e) { out.failed = linesHeld; }
+      process.stdout.write(JSON.stringify(out));
+    """, None)
+    assert got == {"did": ["points", "painted", "next", "lines of new", "lines of after"],
+                   "left": [], "held": False, "failed": False}
+    assert "linesAfterPoints(() => { buildScene(nodes, edges); fitToNodes(nodes); });" in _JS

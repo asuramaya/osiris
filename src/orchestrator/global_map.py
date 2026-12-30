@@ -95,6 +95,16 @@ class Counted:
     # the things of no project themselves, by whether they were made for upkeep
     apart: dict[bool, list[uuid.UUID]] = field(default_factory=dict)
 
+    def begins(self) -> datetime:
+        """The day or hour of the first thing there ever was."""
+        first = min((s.at[0] for kinds in (*self.projects.values(), self.unfiled, self.upkeep)
+                     for s in kinds.values() if s.at), default=None)
+        return self.when if first is None else datetime.fromtimestamp(first, UTC)
+
+    def back(self, days: int) -> datetime:
+        """Where the last `days` begin; 0 is everything there is."""
+        return max(self.begins(), self.when - timedelta(days=days)) if days else self.begins()
+
     def step(self, at: datetime, *, up: bool) -> datetime:
         """`at` moved to the edge of the hour or day it lies in: the smallest span counted."""
         day = at < self.hourly_since
@@ -313,6 +323,8 @@ def picture(
         if name in centres:
             continue
         cloud = {"name": name, **_cloud(kinds, start, stop)}
+        if not cloud["things"] and not current:
+            continue        # it was not there yet
         # by what there is today, whatever the span: a project does not change its place in
         # the picture while somebody moves through time
         work = sum(s.total[-1] for k, s in kinds.items() if k not in PASSING)
@@ -348,6 +360,7 @@ def picture(
 
     return {
         "counted": got.when.isoformat(timespec="seconds"),
+        "first": got.begins().isoformat(),
         "since": begin.isoformat(), "until": end.isoformat(),
         "projects": sorted(clouds, key=by_size), "quiet": sorted(quiet, key=by_size),
         "systems": systems, "forks": got.forks, "groups": _groups(got, stop),

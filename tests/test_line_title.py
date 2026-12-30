@@ -273,3 +273,36 @@ def test_a_title_with_a_hole_the_grammar_cannot_close_keeps_its_ids(text: str) -
 def test_an_emptied_bracket_goes_and_one_that_was_written_empty_stays() -> None:
     assert "()" not in line_title("The lamp is mended (aaaa1111, bbbb2222). The barn is next.")
     assert "tablePaint()" in line_title("Take tablePaint() as he has it and write the groups beside it.")
+
+
+def test_the_same_words_are_worked_out_once_and_another_reader_gets_another_title(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(rule, "_KEPT", {})
+    worked: list[object] = []
+    real = rule._line_title
+    monkeypatch.setattr(rule, "_line_title", lambda *a: (worked.append(a[0]), real(*a))[1])
+    words = "Juniper: the shed plan is ready. Bo can read it now."
+    assert line_title(words) == line_title(words) and len(worked) == 1
+    assert line_title(words, names=frozenset({"juniper"})) == "The shed plan is ready" and len(worked) == 2
+    assert line_title(words, "The roof") == "The roof" and line_title("The roof", words) != "The roof"
+    # what can be the title of a change is asked anew: the change may have a title by now
+    about = "1a2b3c4d is on main."
+    assert line_title(about, commits={}) != "The roof is tight"
+    assert line_title(about, commits={"1a2b3c4d": "The roof is tight"}) == "The roof is tight"
+
+
+def test_the_kept_titles_have_a_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(rule, "_KEPT", {})
+    monkeypatch.setattr(rule, "_KEPT_MOST", 3)
+    for n in range(10):
+        line_title(f"The shed number {n} is ready.")
+        assert len(rule._KEPT) <= 3
+
+
+@pytest.mark.parametrize(("text", "first"), [
+    ('She said "it is done. Go on. " and left. Then rain came.', 'She said "it is done. Go on. " and left.'),
+    ("It takes 0.8 s, e.g. For a roof of tin. Then rain.", "It takes 0.8 s, e.g. For a roof of tin."),
+    ("See fig. Two for the roof. and so on. The end is here.", "See fig. Two for the roof. and so on."),
+    ("Nothing ends here, not once", "Nothing ends here, not once"),
+])
+def test_where_a_thought_ends(text: str, first: str) -> None:
+    assert text[:rule._sentence_end(text, 3)] == first

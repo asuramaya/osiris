@@ -4669,7 +4669,7 @@ def _synthetic_deployable_repo(root: Path) -> Path:
     (repo / "mini_pkg").mkdir(parents=True)
     (repo / "scripts").mkdir()
     (repo / "pyproject.toml").write_text(
-        "[project]\n"
+        "[dependency-groups]\nfull = []\n\n[project]\n"
         'name = "mini-osiris-stub"\n'
         'version = "0.0.1"\n'
         'requires-python = ">=3.12"\n'

@@ -72,7 +72,7 @@ What the test suite needs is in [`CONTRIBUTING.md`](../CONTRIBUTING.md).
 ```bash
 git clone https://github.com/asuramaya/osiris.git
 cd osiris
-uv sync
+uv sync --group full
 ```
 
 ---

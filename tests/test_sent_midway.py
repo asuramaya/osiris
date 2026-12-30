@@ -192,10 +192,10 @@ def test_it_breaks_the_steps_in_two_and_while_it_waits_it_stands_under_the_runni
     got = _js(_MID + """const steps=[it('1','operator','00'),step('2','01'),step('3','02')], later=[step('4','05'),step('5','06')];
 const own=require('./ownwords.js'), show=l=>t.talkStretches(own.ownOrder(l),true).map(g=>g.kind+':'+g.items.map(i=>i.id).join('')+(g.live?'*':''));
 return {read:show(steps.concat([mine('m','03',{read:'2026-12-24T10:04:00Z'})],later)), waits:show(steps.concat([mine('m','03',{waiting:true})],later)),
- fates:[own.ownFate(mine('m','03',{waiting:true})), own.ownFate(mine('m','03',{read:'2026-12-24T10:04:00Z'})).replace(/\\d.*/,'#'), own.ownFate(mine('m','03',{})), own.ownFate(steps[0])]};""")
+ fates:[own.ownFate(mine('m','03',{waiting:true})), own.ownFate(mine('m','03',{read:'2026-12-24T10:04:00Z'})).replace(/\\d.*/,'#'), own.ownFate(mine('m','03',{})), own.ownFate(steps[0]), own.ownFate(Object.assign(mine('m','03',{waiting:true}),{text:'/compact keep the plan'})), own.ownFate(Object.assign(mine('m','03',{waiting:true}),{text:'/compactness'}))]};""")
     assert got["read"] == ["say:1", "stretch:23", "say:m", "stretch:45*"]
     assert got["waits"] == ["say:1", "stretch:2345*", "say:m"]
-    assert got["fates"] == ["Sent, not read yet", "Sent while it was working · read at #", "", ""]
+    assert got["fates"] == ["Sent, not read yet", "Sent while it was working · read at #", "", "", "Runs between two turns", "Sent, not read yet"]
 
 
 @needs_node

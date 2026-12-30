@@ -1704,7 +1704,7 @@ function setSyncBadge(by) { $('syncbadge').textContent = by === 'claude' ? '\u25
 // cost every tab one of the browser's six connections (see livestream.js).
 async function consoleRead() {
   if (document.hidden) return;
-  var s; try { s = await (await (typeof netSide === 'function' ? netSide : fetch)('/console')).json(); } catch (e) { return; }
+  var s; try { s = await (await (typeof netHeld === 'function' ? netHeld : fetch)('/console')).json(); } catch (e) { return; }
   if (s.rev == null || s.rev <= CONSOLE_REV) return;
   CONSOLE_REV = s.rev;
   if (s.updated_by === 'human') return;

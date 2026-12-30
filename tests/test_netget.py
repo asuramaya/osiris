@@ -212,3 +212,15 @@ n.NET_EARLY.table={at:Date.now(),body:n.NET_TABLE,res:Promise.resolve(null)}; co
 n.NET_EARLY.table={at:Date.now(),body:n.NET_TABLE,res:Promise.resolve(ok({from:'early'}))}; TALK.project='shed'; const other=await t.tbAsk(null);
 process.stdout.write(JSON.stringify({got:[first,second,failed,other].map(x=>x.from),same:posts[0]===n.NET_TABLE,posts:posts.length}));})()""")
     assert out == {"got": ["early", "late", "late", "late"], "same": True, "posts": 3}
+
+
+@needs_node
+def test_the_agent_list_is_asked_for_with_the_answer_the_page_holds() -> None:
+    out = _js("""(async()=>{ const said=[]; let tag='"1"', now={sessions:[1]};
+global.fetch=async(u,i)=>{ const has=i.headers['If-None-Match']; said.push(has);
+  if(has===tag) return {ok:false,status:304,headers:{get:()=>null}};
+  return {ok:true,status:200,headers:{get:k=>k==='etag'?tag:null},text:async()=>JSON.stringify(now)}; };
+const u='/home?happened=no', a=await n.netHeld(u), one=await a.json(); one.sessions.push('mine');
+const b=await n.netHeld(u), two=await b.json(); tag='"2"'; now={sessions:[]}; const c=await (await n.netHeld(u)).json();
+process.stdout.write(JSON.stringify({ok:[a.ok,b.ok,b.status],two,c,said}));})()""")
+    assert out == {"ok": [True, True, 200], "two": {"sessions": [1]}, "c": {"sessions": []}, "said": ['""', '"1"', '"1"']}

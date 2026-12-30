@@ -9,7 +9,7 @@ needs none of this: see [`INSTALL.md`](INSTALL.md).
 
 The files in `deploy/user/` are user services. They expect:
 
-- the clone at `~/code/osiris`, with `uv sync` done,
+- the clone at `~/code/osiris`, with `uv sync --group full` done,
 - Postgres on `127.0.0.1:5601` and Redis on `127.0.0.1:6396`.
 
 The install containers can listen on those ports. If they already run on other ports, this makes
@@ -83,3 +83,8 @@ uv run osiris offload-runner drill
 Afterwards `uv run osiris backup-status` and the Backups page of the console show how the backups
 are doing. See [`BACKUP.md`](BACKUP.md), [`KEYS.md`](KEYS.md) and
 [`REFERENCE.md`](REFERENCE.md#the-consoles-settings-pane).
+
+## Tests
+
+The tests run on this computer only (`scripts/check_all.sh`). GitHub requires no test check for a merge, because runs
+there cost money; the workflow in `.github/workflows/ci.yml` is started by hand when a clean machine is wanted.

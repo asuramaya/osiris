@@ -643,6 +643,16 @@ export async function initSpace(container) {
     try { work(); } finally { linesHeld = false; }
     if (linesAsked) buildEdgeLines(idToNode, edges);
   }
+  // the first drawing: the points stand on the screen as soon as they are placed, and the lines,
+  // which take longer than all the rest, are built once that picture has been painted
+  function linesAfterPoints(work) {
+    linesHeld = true; linesAsked = false;
+    try { work(); } catch (e) { linesHeld = false; throw e; }
+    requestAnimationFrame(() => setTimeout(() => {
+      linesHeld = false;
+      if (linesAsked && !left) buildEdgeLines(idToNode, edges);
+    }, 0));
+  }
   let meshUniforms = null, pickUniforms = null;
   let visibleAttr = null;
   let idToNode = [];
@@ -1853,7 +1863,7 @@ export async function initSpace(container) {
   applyLensStateFromHash(); // before the first buildScene/fitToNodes so the initial render already reflects a shared link
   buildProjectFillModel(projectAggregates, edges);
   buildCommunityModel(communityAggregates);
-  linesOnce(() => { buildScene(nodes, edges); fitToNodes(nodes); });
+  linesAfterPoints(() => { buildScene(nodes, edges); fitToNodes(nodes); });
   setStatus(countWords(realCount(nodes), edges.length));
   updateEmptyOverlay(nodes.length);
   levelBadge.hidden = true;

@@ -26,15 +26,15 @@ class MissingPackage(RuntimeError):
 def full_command() -> str:
     """The command that gives THIS install the full set of packages. Setup's own record says
     what the install is: one made by setup without a worker is small, and `--with-worker` is
-    how it grows; with a worker (or no record, a developer's own checkout) the default
-    `uv sync` already is the full set."""
+    how it grows; with a worker (or no record, a developer's own checkout) `uv sync --group full`
+    gives the full set."""
     try:
         rec = json.loads((Path.home() / ".local" / "state" / "osiris" / "setup.json").read_text())
     except (OSError, ValueError):
-        return "uv sync"
+        return "uv sync --group full"
     if isinstance(rec, dict) and rec.get("worker") is False and rec.get("profile") != "full":
         return f"{RUN} setup --with-worker"
-    return "uv sync"
+    return "uv sync --group full"
 
 
 def sentence(package: str, what: str) -> str:

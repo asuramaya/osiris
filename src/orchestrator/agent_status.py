@@ -160,6 +160,15 @@ def _bash_notes(path: Path | None) -> list[tuple[float, str, str]]:
             raw = fh.read()
     except OSError:
         return []
+    notes = _notes_in(raw)
+    _NOTES[str(path)] = (size, notes)
+    if len(_NOTES) > 64:
+        _NOTES.pop(next(iter(_NOTES)))
+    return notes
+
+
+def _notes_in(raw: bytes) -> list[tuple[float, str, str]]:
+    """The Bash calls with a description in this piece of a transcript, oldest first."""
     notes: list[tuple[float, str, str]] = []
     for line in raw.split(b"\n"):
         if b'"Bash"' not in line or b"description" not in line:
@@ -177,10 +186,59 @@ def _bash_notes(path: Path | None) -> list[tuple[float, str, str]]:
             if isinstance(args, dict) and str(args.get("description") or "").strip():
                 notes.append((when, str(args.get("command") or ""),
                               str(args["description"]).strip()))
-    _NOTES[str(path)] = (size, notes)
-    if len(_NOTES) > 64:
-        _NOTES.pop(next(iter(_NOTES)))
     return notes
+
+
+_STAMP = re.compile(rb'"timestamp":"(\d{4}-\d\d-\d\dT[\d:.]+Z)"')
+_LOOK = 256 * 1024
+_OLD_NOTES: dict[tuple[str, str], str | None] = {}     # a command's own description, once found
+
+
+def _time_after(fh: Any, at: int, end: int) -> tuple[float | None, int]:
+    """(about when, up to which place): when the lines after this place were written. A line may
+    quote older times and never newer ones, so the newest in one piece counts; a piece without
+    any (one very long line) is passed over, at most 32 of them."""
+    for _ in range(32):
+        if at >= end:
+            break
+        fh.seek(at)
+        if found := _STAMP.findall(fh.read(_LOOK)):
+            newest = max(found).decode().replace("Z", "+00:00")
+            return datetime.fromisoformat(newest).timestamp(), at + _LOOK
+        at += _LOOK
+    return None, at
+
+
+def _old_note(path: Path | None, row: dict[str, Any], label: str) -> str | None:
+    """The description of a command that began long ago, further back than the end of the
+    transcript that `_bash_notes` reads. The lines stand in the order of their time, so the place is
+    found by halving, a few short reads in a file of any length, and what was found is kept."""
+    began = row.get("started")
+    if path is None or began is None:
+        return None
+    key = (str(path), str(row["id"]))
+    if key in _OLD_NOTES:
+        return _OLD_NOTES[key]
+    try:
+        with path.open("rb") as fh:
+            low, high = 0, fh.seek(0, os.SEEK_END)
+            last = high         # what was looked at to know that the place is before `high`
+            while high - low > 2 * _LOOK:
+                middle = (low + high) // 2
+                when, seen = _time_after(fh, middle, high)
+                if when is None or when >= began - 5:
+                    high, last = middle, last if when is None else seen
+                else:
+                    low = middle
+            start = max(0, low - 2 * _LOOK)
+            fh.seek(start)
+            notes = _notes_in(fh.read(min(last + 2 * _LOOK - start, 40 * _LOOK)))
+    except (OSError, ValueError):
+        return None
+    if len(_OLD_NOTES) > 512:
+        _OLD_NOTES.pop(next(iter(_OLD_NOTES)))
+    _OLD_NOTES[key] = _described(row, label, [n for n in notes if abs(n[0] - began) < 120])
+    return _OLD_NOTES[key]
 
 
 def _described(row: dict[str, Any], label: str, notes: list[tuple[float, str, str]]) -> str | None:
@@ -235,11 +293,15 @@ def children(
             "generic": kind == "shell" and home._step_of(label) in home.GENERIC_STEPS,
             "command": label[:400] if kind == "shell" else None}
     if any(r["kind"] == "shell" for r in out.values()):
-        notes = _bash_notes(conversation.find_transcript(state, projects))
+        file = conversation.find_transcript(state, projects)
+        notes = _bash_notes(file)
         labels = {str(i.get("id")): str(i.get("label") or "")
                   for i in state.get("fan") or [] if isinstance(i, dict)}
         for ident, row in out.items():
-            said = _described(row, labels.get(ident, ""), notes) if row["kind"] == "shell" else None
+            label = labels.get(ident, "")
+            said = _described(row, label, notes) if row["kind"] == "shell" else None
+            if not said and row["kind"] == "shell" and row["running"]:
+                said = _old_note(file, row, label)
             if said:
                 row["name"], row["generic"] = home._short(said, 90), False
     folder = _helpers_dir(state, projects)

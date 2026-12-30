@@ -96,6 +96,23 @@ def test_a_span_counts_what_came_within_it_and_the_size_at_its_end() -> None:
     assert long_ago["until"].endswith("T00:00:00+00:00") and long_ago["projects"] == []
 
 
+def test_the_whole_time_begins_with_the_first_thing_and_shows_only_what_was_there() -> None:
+    got = _counted(projects={"old": {"Commit": _many(20, 24 * 90)}, "new": {"Commit": _many(20, 5)},
+                             "trial": {"Commit": _made(5)}}, active={"old", "new", "trial"},
+                   lines={("seat:a", "seat:b"): _made(1, 24 * 60, 24 * 80)},
+                   people={k: {"id": k, "name": k[-1].upper(), "project": "old"}
+                           for k in ("seat:a", "seat:b")})
+    whole = picture(got, [], got.back(0))
+    assert whole["first"][:10] == whole["since"][:10] == (NOW - timedelta(days=90)).isoformat()[:10]
+    assert [p["name"] for p in whole["projects"]] == ["new", "old"]
+    assert [q["name"] for q in whole["quiet"]] == ["trial"] and whole["lines"][0][2] == 3
+    then = picture(got, [], got.back(0), NOW - timedelta(days=30))
+    assert [p["name"] for p in then["projects"]] == ["old"] and then["quiet"] == []
+    assert then["lines"][0][2] == 2                 # all of the chosen time, up to the day shown
+    assert got.back(30) == NOW - timedelta(days=30) and got.back(365) == got.begins()
+    assert _counted().begins() == _counted().when   # nothing yet: it begins now
+
+
 def test_what_an_agent_does_now_is_not_said_of_an_earlier_time() -> None:
     got = _counted(lines={("seat:a", "seat:b"): _made(1, 50)},
                    people={k: {"id": k, "name": k[-1].upper(), "project": "p"}
@@ -209,10 +226,14 @@ async def test_the_address_answers_the_console_and_refuses_a_wrong_span(actions:
                                  base_url="http://127.0.0.1:8011") as c:
         ok = await c.get("/map/global")
         assert ok.status_code == 200 and set(ok.json()) == {
-            "counted", "since", "until", "projects", "quiet", "unfiled", "upkeep", "agents",
-            "lines", "nameless", "systems", "groups", "renewing", "forks"}
+            "counted", "first", "since", "until", "projects", "quiet", "unfiled", "upkeep",
+            "agents", "lines", "nameless", "systems", "groups", "renewing", "forks"}
         json.dumps(ok.json())
         wrong = await c.get("/map/global", params={"since": "2026-02-02", "until": "2026-01-01"})
         assert wrong.status_code == 400
+        for days in (0, 30):
+            assert (await c.get("/map/global", params={"days": days})).status_code == 200
+        early = await c.get("/map/global", params={"days": 30, "until": "2026-01-01"})
+        assert early.status_code == 400
         away = await c.get("/map/global", headers={"origin": "https://elsewhere.example"})
         assert away.status_code == 403

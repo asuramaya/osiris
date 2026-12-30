@@ -26,9 +26,9 @@ function heldCalm(v) {
 }
 
 function heldDrop(key) { var h = HELD.got.get(key); if (h) { HELD.size -= h.size; HELD.got.delete(key); } }
-function heldKeep(key, text) {
+function heldKeep(key, text, tag) {
   heldDrop(key); if (text.length > HELD.letters / 4) return;   // one very long answer never pushes all the others out
-  HELD.got.set(key, { text: text, size: text.length }); HELD.size += text.length;
+  HELD.got.set(key, { text: text, size: text.length, tag: tag || null }); HELD.size += text.length;
   while (HELD.got.size > HELD.most || HELD.size > HELD.letters) heldDrop(HELD.got.keys().next().value);   // the one not used for longest goes
 }
 function heldPut(key, data) { if (!heldNever(key)) heldKeep(key, JSON.stringify(data)); }
@@ -45,11 +45,15 @@ function heldAsk(url, page) {
   var on = HELD.going.get(url);
   if (!on) {
     on = { ctl: new AbortController(), pages: new Set() }; HELD.going.set(url, on);
+    // it says which answer it holds, and gets 304 and no words when that is still the answer (see netget.js)
+    var had = heldNever(url) ? null : HELD.got.get(url), ask = { signal: on.ctl.signal };
+    if (!heldNever(url)) ask.headers = { 'If-None-Match': had && had.tag ? had.tag : '""' };
     var over = function() { if (HELD.going.get(url) === on) HELD.going.delete(url); };
-    on.text = (typeof netFetch === 'function' ? netFetch : fetch)(url, { signal: on.ctl.signal }).then(async function(res) {
+    on.text = (typeof netFetch === 'function' ? netFetch : fetch)(url, ask).then(async function(res) {
+      if (res.status === 304 && had) { heldKeep(url, had.text, had.tag); return had.text; }
       var text = await res.text(), out = null; try { out = JSON.parse(text); } catch (e) { /* not JSON */ }
       if (!res.ok || out === null) throw Object.assign(new Error((out && typeof out.detail === 'string' && out.detail) || (typeof homeFailWords === 'function' ? homeFailWords(res.status) : 'The console did not accept that. Try again.')), { status: res.status });
-      if (!heldNever(url)) heldKeep(url, text);
+      if (!heldNever(url)) heldKeep(url, text, res.headers && typeof res.headers.get === 'function' ? res.headers.get('etag') : null);
       return text;
     });
     on.text.then(over, over);

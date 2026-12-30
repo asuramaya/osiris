@@ -881,9 +881,9 @@ def _wait_http(url: str, seconds: float) -> bool:
 
 def group_flags(worker: bool, profile: str) -> list[str]:
     """The uv flags that keep a small install small. An install with a background worker, or
-    the full tool set, takes the default set; every other `uv run` leaves out the developer
+    the full tool set, names the `full` group; every other `uv run` leaves out the developer
     tools (88 MB) so that nothing we run adds them back. ./osiris applies the same rule."""
-    return [] if worker or profile == "full" else ["--no-default-groups"]
+    return ["--group", "full"] if worker or profile == "full" else ["--no-default-groups"]
 
 
 PROCESSES = ("mcp", "worker", "console")  # a small install starts all of these but "worker"

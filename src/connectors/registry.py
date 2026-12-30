@@ -39,7 +39,6 @@ CONNECTORS: dict[str, Connector] = {
     "github_social": fetch_github_social,  # keyless GPG-key emails + gists
     "wayback": fetch_wayback,        # keyless Internet Archive CDX (historical footprint)
     "bluesky": fetch_bluesky,        # keyless AT Protocol AppView (open-protocol social)
-    # threatfox is request/response with args -> wired when its tier/cascade lands
 }
 
 

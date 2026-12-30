@@ -56,16 +56,23 @@ def _insides(request: Request) -> project_map.Insides:
 @router.get("/map/global", response_model=None)
 async def global_map_route(
     request: Request, since: datetime | None = None, until: datetime | None = None,
+    days: int | None = Query(None, ge=0, le=90),
     pool: asyncpg.Pool = Depends(get_pool),
 ) -> dict[str, Any] | JSONResponse:
     """A cloud per project, the agents, and one line per pair of people who wrote to each other,
-    for a span of time (the last seven days when none is named). Private, like the messages."""
+    for a span of time (the last seven days when none is named). `days` names it by its length back
+    from now (0: from the first day on), whatever `until` is. Private, like the messages."""
     if (no := _refused(request)) is not None:
         return no
     since, until = _aware(since), _aware(until)
+    wrong = JSONResponse({"detail": "The span ends before it begins."}, status_code=400)
     if since is not None and since >= (until or datetime.now(UTC)):
-        return JSONResponse({"detail": "The span ends before it begins."}, status_code=400)
+        return wrong
     kept, got, who = await _counted(request, pool)
+    if days is not None:
+        since = got.back(days)
+        if until is not None and since >= until:
+            return wrong
     _insides(request).warm(pool, got, who)
     return {**global_map.picture(got, who, since, until), "renewing": kept.renewing}
 

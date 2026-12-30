@@ -42,6 +42,18 @@ answer['/a']={items:[1,2]}; await h.heldRead('/a',draw); say({drawn,atonce,same,
 
 
 @needs_node
+def test_the_page_says_which_answer_it_holds_and_gets_no_words_when_it_still_is_the_answer() -> None:
+    out = _js("""const said=[]; let words=0, tag='"1"', rows={items:[1]};
+global.fetch=async(u,i)=>{ const has=i&&i.headers&&i.headers['If-None-Match']; said.push([u,has||null]);
+  if(has===tag) return {ok:false,status:304,headers:{get:()=>tag},text:async()=>''};
+  words++; return {ok:true,status:200,headers:{get:k=>k==='etag'?tag:null},text:async()=>JSON.stringify(rows)}; };
+const a=await h.heldRead('/a'), b=await h.heldRead('/a'); tag='"2"'; rows={items:[1,2]}; const c=await h.heldRead('/a'), d=await h.heldRead('/a');
+await h.heldRead('/needs'); say({got:[a,b,c,d],said,words});""")
+    assert out["got"] == [{"items": [1]}, {"items": [1]}, {"items": [1, 2]}, {"items": [1, 2]}] and out["words"] == 3
+    assert out["said"] == [["/a", '""'], ["/a", '"1"'], ["/a", '"1"'], ["/a", '"2"'], ["/needs", None]]
+
+
+@needs_node
 def test_leaving_a_page_ends_its_requests_and_draws_nothing_of_it() -> None:
     out = _js("""answer['/a']={n:1}; answer['/b']={n:2}; let drawn=[];
 const a=h.heldRead('/a',d=>drawn.push(d)), a2=h.heldRead('/a',d=>drawn.push(d)); h.heldLeave(); const b=h.heldRead('/b',d=>drawn.push(d));

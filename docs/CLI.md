@@ -6,7 +6,7 @@ There are three ways to use Osiris: the tools an agent calls, the [web console](
 command in a terminal. If a job seems to need a raw `psql` session or a script against the live
 database, that is a gap in these three; please report it.
 
-After a small install use `./osiris` in the clone. After `uv sync` the command is `.venv/bin/osiris`.
+After a small install use `./osiris` in the clone. After `uv sync --group full` the command is `.venv/bin/osiris`.
 It works from any folder; `osiris deploy` alone is about one checkout.
 
 **Which database.** Without `DATABASE_URL`, a command uses the install that `osiris setup` made

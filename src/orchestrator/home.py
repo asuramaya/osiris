@@ -166,22 +166,75 @@ GENERIC_STEPS = frozenset({"Running a script", "Running a command"})
 _LOOP_OPENERS = {"for", "case", "function", "select"}     # a whole segment that names nothing
 _LOOP_WORDS = {"do", "then", "else", "elif", "if", "while", "until", "!", "{", "}", "(", ")"}
 _LOOP_ENDS = {"done", "fi", "esac"}
-_NOTHING = {"true", "false", ":", "[", "[[", "test"}      # a loop's condition, not a program
+# a loop's condition, or the time said at the end of a wait: not a program
+_NOTHING = {"true", "false", ":", "[", "[[", "test", "date"}
+
+
+# What only prepares the shell: it names nothing
+_SETUP = {"cd", "export", "set", "umask", "ulimit", "trap", "shopt", "source", ".", "unset",
+          "declare", "local", "readonly", "alias", "pushd", "popd"}
+_HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1.*?\n\s*\2\b", re.DOTALL)
+_FOLLOWS = re.compile(
+    r"\b(?:(?:docker|podman|kubectl)\s+(?:compose\s+)?logs|journalctl|tail)(?=[^;&|]*?"
+    r"\s(?:-[a-zA-Z]*[fF]|--follow)\b)(?P<rest>[^;&|>]*)")
+_SERVES = re.compile(
+    r"\b(?:http\.server|uvicorn|gunicorn|(?:wrangler(?:\.js)?|vite|next|astro|npm run|pnpm|yarn)\s+"
+    r"(?:dev|serve|preview)|[\w.-]*(?:serve|server|srv)\.(?:m?js|c?js|ts|py))\b(?P<rest>[^;&|>]*)")
+_PORT = re.compile(r"(?:--port[= ]|-p[= ]?|^\s*|\s|:)(\d{4,5})\b")
+_REPEATS = re.compile(
+    r"\b(?:while|until)\b.*?\bdo\b.*?\bsleep\s+(\d+)([smh]?)\b.*?\bdone\b", re.DOTALL)
+
+
+def _every(secs: int) -> str:
+    for size, one, many in ((3600, "hour", "hours"), (60, "minute", "minutes")):
+        if secs >= size and secs % size == 0:
+            n = secs // size
+            return f"every {one}" if n == 1 else f"every {n} {many}"
+    return "every second" if secs == 1 else f"every {secs} seconds"
+
+
+def _lasting(command: str) -> str:
+    """What a command that stays running does: serves a page, follows a log, or looks again and
+    again. "" for any other. What it serves comes first: a loop before it only waits for it."""
+    text = _HEREDOC.sub(" ", command)
+    if (serves := _SERVES.search(text)) and (port := _PORT.search(serves["rest"])):
+        return f"Server on port {port[1]}"
+    if follows := _FOLLOWS.search(text):
+        words, skip = [], False
+        for w in follows["rest"].split():
+            if skip:
+                skip = False
+            elif w in ("--since", "--tail", "-n", "-c", "--until", "-u", "--unit"):
+                skip = w not in ("-u", "--unit")
+            elif not w.startswith("-") and not _NOT_A_NAME.search(w) and not _SECRETISH.search(w):
+                words.append(w.rsplit("/", 1)[-1])
+        return _cut(f"Following the log of {words[-1]}") if words else "Following a log"
+    if repeats := _REPEATS.search(text):
+        secs = int(repeats[1]) * {"": 1, "s": 1, "m": 60, "h": 3600}[repeats[2]]
+        if secs >= 30:      # a shorter one waits for a thing and is named by what comes after
+            return f"Checking {_every(secs)}"
+    return ""
+
+
+def _cut(text: str, limit: int = 60) -> str:
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
 
 
 def _step_of(command: str) -> str:
     """What a shell command is for, in a few words, never the command itself. A shell loop, a cd, a
     sleep, a variable or a comment at the start says nothing: the first real program names it. A
     lone sleep is 'Waiting a moment'; nothing sensible left is 'Running a script'."""
+    if lasting := _lasting(command):
+        return lasting
     waited = False
     seen = False
     for part in re.split(r"&&|\|\||;|\n", command):
         words = part.strip().split()
-        while words and (words[0] in _LOOP_WORDS or words[0] in ("cd", "export", "set")
+        while words and (words[0] in _LOOP_WORDS or words[0] in _SETUP
                          or "=" in words[0] or words[0] in _WRAPPERS
                          or re.fullmatch(r"-\S*|\d+[smhd]?", words[0])):
-            if words[0] == "cd":
-                words = words[2:]
+            if words[0] in _SETUP and words[0] not in ("export", "set"):
+                words = []      # its arguments name nothing either
             elif words[0] == "uv" and words[1:2] == ["run"]:
                 words = words[2:]
             else:

@@ -571,12 +571,17 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         return {"n": await count_new(p, since=since, project=project)}
 
     @app.get("/objects/systems")
-    async def object_systems(p: asyncpg.Pool = Depends(get_pool)) -> dict[str, Any]:
+    async def object_systems(
+        request: Request, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any]:
         """Every project and every system with its kinds and counts, from one read; and
-        {project name: system name} for the pages that only need who belongs together."""
+        {project name: system name} for the pages that only need who belongs together. It counts
+        every thing there is (0.25 s) and every open page asks four times a minute, so all of them
+        share one count for half a minute."""
         from src.orchestrator.object_kinds import systems_and_counts
 
-        return await systems_and_counts(p)
+        return await request.app.state.warm.cached(  # type: ignore[no-any-return]
+            "objects-systems", lambda: systems_and_counts(p), ttl=30.0)
 
     @app.get("/objects")
     async def list_objects(

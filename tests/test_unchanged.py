@@ -1,6 +1,7 @@
 """A list the page already holds is answered with nothing; anything new comes whole."""
 from __future__ import annotations
 
+import asyncio
 import json
 import shutil
 import subprocess
@@ -49,6 +50,21 @@ async def test_the_same_answer_is_not_sent_twice_and_a_changed_one_comes_whole()
         assert new.headers["etag"] != tag
 
 
+async def test_the_moment_an_answer_was_worked_out_does_not_make_it_another_one() -> None:
+    app, got = FastAPI(), {"rows": ["a shed"], "now": "2026-05-01T10:00:00.5+00:00"}
+    app.add_middleware(Unchanged)
+    app.get("/list")(lambda: got)
+    async with _to(app) as c:
+        tag = (await c.get("/list", headers=NONE)).headers["etag"]
+        got["now"] = "2026-05-01T10:00:02+00:00"
+        assert (await c.get("/list", headers={"If-None-Match": tag})).status_code == 304
+        got["now"] = "a word"       # not a moment: it is part of what is said
+        assert (await c.get("/list", headers={"If-None-Match": tag})).status_code == 200
+        got.update(now="2026-05-01T10:00:04+00:00", rows=["a shed", "a roof"])
+        new = await c.get("/list", headers={"If-None-Match": tag})
+        assert new.status_code == 200 and new.json() == got
+
+
 async def test_whoever_does_not_ask_and_what_is_no_plain_answer_is_left_alone() -> None:
     app = FastAPI()
     app.add_middleware(Unchanged)
@@ -84,6 +100,57 @@ async def test_the_console_answers_its_own_list_so(actions: Actions) -> None:
         # what may not be read is refused before anything is compared
         other = await c.get("/needs", headers={"If-None-Match": tag, "Origin": "http://x.example"})
         assert other.status_code == 403
+
+
+# what an open page asks for again every few seconds, whether or not anything happened
+ROUNDS = ("/home?happened=no", "/home/startable", "/agents/status", "/agents/roles", "/needs",
+          "/permissions", "/global", "/objects/systems", "/wakes/periods", "/console",
+          "/work?limit=500", "/work?limit=1", "/conversations?level=all&limit=100")
+
+
+async def test_no_round_of_an_open_page_sends_again_what_did_not_change(
+        actions: Actions, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each is worked out anew a moment later, over the same data: it must be the same answer. One
+    that carries the time, or an order that wanders, was sent whole every two seconds."""
+    from src.orchestrator import harness_process
+    from src.orchestrator.capture import open_thread
+
+    async def listed(*_a: Any, **_k: Any) -> list[dict[str, Any]]:
+        return [{"id": "a1b2c3", "pid": 4, "status": "busy", "name": "Shed", "cwd": "/tmp/shed"}]
+
+    monkeypatch.delenv("OSIRIS_TEST_ANY_HOST", raising=False)
+    monkeypatch.setattr(harness_process, "roster_strict", listed)
+    for n in range(3):
+        await open_thread(actions, f"The shed needs roof number {n}", repo="shed",
+                          kind="obligation", source="agent:ada")
+    app = create_app()
+    app.dependency_overrides[get_pool] = lambda: actions.pool
+    sent_again = {}
+    async with _to(app) as c:
+        for url in ROUNDS:
+            app.state.warm.clear()
+            first = await c.get(url, headers=NONE)
+            assert first.status_code == 200, (url, first.text)
+            app.state.warm.clear()                  # nothing kept: it is worked out once more
+            await asyncio.sleep(0.01)
+            again = await c.get(url, headers={"If-None-Match": first.headers["etag"]})
+            if again.status_code != 304:
+                sent_again[url] = (first.text[:400], again.text[:400])
+    await app.state.warm.close()
+    assert not sent_again
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_every_round_of_an_open_page_says_which_answer_it_holds() -> None:
+    script = ("const n=require('./netget.js');process.stdout.write(JSON.stringify("
+              + json.dumps(ROUNDS) + ".filter(u=>!n.NET_OWN.test(u))))")
+    done = subprocess.run(["node", "-e", script], cwd=_STATIC, capture_output=True, text=True,
+                          timeout=60, check=True)
+    assert json.loads(done.stdout) == []
+    # and the two that do not go through netJson ask the same way
+    for name in ("home.js", "console.js"):
+        assert "netHeld" in (_STATIC / name).read_text() and "netSide" not in (
+            _STATIC / name).read_text()
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")

@@ -35,7 +35,7 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies (locked)
-        run: uv sync --locked
+        run: uv sync --locked --group full
 
       - name: Lint — ruff
         run: uv run ruff check src/ tests/

@@ -188,6 +188,8 @@ sessions read about twice as much text with it.
 
 ## What it does not do
 
+- It does not run its tests on GitHub: a run there costs money, so they run on the maintainer's own computer and a
+  pull request is not held for a check on GitHub (the same checks can be started by hand there).
 - It does not run through `setup` on a Mac or Windows, or without Docker (by hand:
   [`docs/INSTALL.md`](docs/INSTALL.md)).
 - We have not shown that it beats the memory your own program may already have.

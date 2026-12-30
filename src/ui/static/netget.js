@@ -55,13 +55,15 @@ function netEarlyStart() {
   var middle = netMiddle();
   if (middle.job) talk(middle.job);
   else if (middle.project) ask(NET_PROJECT(middle.project));
-  else if (middle.map) ask('/map/global');
+  else if (middle.map) ask(NET_MAP());
   else if (middle.table) NET_EARLY.table = { at: now, body: NET_TABLE, res: fetch('/compositions/run-spec', { method: 'POST', headers: { 'content-type': 'application/json' }, body: NET_TABLE }).catch(function() { return null; }) };
   ['/home?happened=no', '/console/list', '/home/startable', '/agents/status', '/agents/roles', '/needs', '/permissions', '/global'].forEach(ask);
 }
 // A project's number with its newest messages, as projectpage.js asks for them, and the first page of Global's table as table.js
 // does (tests hold them together).
 function NET_PROJECT(name) { return '/projects/' + encodeURIComponent(name) + '/conversation?look=1&said=1'; }
+// Global's picture for the time that was chosen last (globalmap.js keeps the choice: 14 days, 30 days, or 0 for all of it).
+function NET_MAP() { var d = null; try { d = window.localStorage.getItem('osiris.global.days'); } catch (e) { /* the usual one */ } return '/map/global?days=' + (d === '30' || d === '0' ? d : '14'); }
 var NET_TABLE = JSON.stringify({ spec: { op: 'select', scope: { limit: 240, exclude_types: ['Type', 'File'], context: true, lines: true, quiet: true, sort: 'made', direction: 'desc' } }, name: 'table' });
 // What the page will open with, read from its address and from what this browser keeps: {job}, {project}, {map}, {table}, or
 // {} where that is not known (then nothing is asked for ahead).
@@ -118,7 +120,7 @@ async function netFetch(url, init) {
 // A browser has six connections to one address, and every eight seconds the page reads seven things about itself. Three of
 // those go at a time and the rest wait in line, so what a person opens (any other address) never waits for them. `sent` is called when
 // the request goes out.
-var NET_OWN = /^\/(home(\?|\/startable)|agents\/(status|roles)$|needs$|permissions$|console(\/list)?$|global$|work\?|conversations\?level=|sessions\/[^/]+\/harness$)/;
+var NET_OWN = /^\/(home(\?|\/startable)|agents\/(status|roles)$|needs$|permissions$|console(\/list)?$|global$|objects\/systems$|wakes\/periods$|work\?|conversations\?level=|sessions\/[^/]+\/harness$)/;
 // Most of these are what they were eight seconds ago. The page says which answer it holds, and gets 304 and no words when
 // that is still the answer. It is asked for every time all the same; what is held lives in this page only.
 async function netOwn(url, sent) {
@@ -128,6 +130,11 @@ async function netOwn(url, sent) {
   delete NET.held[url];
   if (out.ok && tag) { var all = Object.keys(NET.held); if (all.length >= NET.heldMost) delete NET.held[all[0]]; NET.held[url] = { tag: tag, text: out.text }; }
   return out;
+}
+// The same for a reader that wants to know how the request went: what fetch gives, as far as such a reader uses it.
+async function netHeld(url) {
+  var out = await netOwn(url);
+  return { ok: out.ok, status: out.status, json: async function() { return JSON.parse(out.text); } };
 }
 async function netWords(res) { return { ok: res.ok, status: res.status, text: typeof res.text === 'function' ? await res.text() : JSON.stringify(await res.json()) }; }
 async function netSide(url, init, sent) {
@@ -181,4 +188,4 @@ if (typeof window !== 'undefined') {
   window.addEventListener('focus', netWakeAll);
   document.addEventListener('visibilitychange', function() { if (!document.hidden) netWakeAll(); });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { netEarlyStart, netMiddle, NET_TABLE, NET_PROJECT, netFetch, netSide, NET_OWN, netJson, netOld, netWake, NET, NET_EARLY, netNow, netSkew };
+if (typeof module !== 'undefined' && module.exports) module.exports = { netEarlyStart, netMiddle, NET_TABLE, NET_PROJECT, netFetch, netSide, netHeld, NET_OWN, netJson, netOld, netWake, NET, NET_EARLY, netNow, netSkew };

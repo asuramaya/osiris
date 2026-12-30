@@ -626,3 +626,49 @@ def test_clear_finished_can_be_taken_back_until_the_tab_is_left_and_a_helper_of_
     assert got["goneDone"] == 0 and "3 cleared" in got["goneHtml"] and "data-side-undo" in got["goneHtml"] and "data-side-clear-all" not in got["goneHtml"]
     assert got["backDone"] == ["d1", "d2", "d0"]                                  # Undo brings back exactly what was cleared
     assert got["left"] == ["d1", "d2"]                                            # once the tab is left there is no Undo, the clear stays
+
+
+@pytest.mark.parametrize(("command", "name"), [
+    ("umask 077; exec docker logs -f --since 1m lamp-box >> /var/tmp/l.txt 2>&1", "Following the log of lamp-box"),
+    ("tail -n 5 -f /var/log/lamp.log", "Following the log of lamp.log"),
+    ("tail -5 /var/log/lamp.log", "Looking through files"),
+    ("docker logs lamp-box | grep -f words", "Working with containers"),
+    ("journalctl --user -u lamp -f", "Following the log of lamp"),
+    ("umask 077; while true; do timeout 5 ls; sleep 600; done", "Checking every 10 minutes"),
+    ("cd /a; until [ -f x ]; do sleep 1; done; exec node y/wrangler.js dev --ip 127.0.0.1 --port 5170", "Server on port 5170"),
+    ("exec node /a/serve.mjs 8840 /b", "Server on port 8840"),
+    ("python3 - <<'E'\nopen('server.py 8840')\nE", "Running a script"),
+    ("umask 077 && ruff check src", "Checking the code"),
+    ("sleep 30; date", "Waiting a moment"),
+])
+def test_a_command_that_stays_running_is_named_by_what_it_does_not_by_how_it_begins(command: str, name: str) -> None:
+    from src.orchestrator import home
+
+    assert home._step_of(command) == name
+
+
+def test_a_command_that_began_long_ago_keeps_the_words_its_agent_gave_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The end of a long chat that is read for the words does not reach back to it: it is found by its time."""
+    from datetime import UTC, datetime
+
+    monkeypatch.setattr(st, "_NOTES_TAIL", 8000)
+    monkeypatch.setattr(st, "_LOOK", 4000)
+    monkeypatch.setattr(st, "_OLD_NOTES", {})
+    first, rows = 1_798_000_000, []
+    for i in range(3000):
+        stamp = datetime.fromtimestamp(first + i * 60, UTC).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        content: list[dict[str, Any]] = [{"type": "text", "text": "The shed is dry. " * 5}]
+        if i % 100 == 0:
+            content = [{"type": "tool_use", "name": "Bash", "input": {"command": f"umask 077; look {i}", "description": f"Look at lamp {i}"}}]
+        rows.append(json.dumps({"timestamp": stamp, "message": {"content": content}, "quotes": {"timestamp": "2020-01-01T00:00:00.000Z"}}, separators=(",", ":")))
+    rows.insert(1500, json.dumps({"long": "x" * 30_000}))      # one line without a time, longer than a piece that is read
+    fan = [{"id": f"b{i}", "kind": "shell", "label": f"umask 077; look {i}", "startedAt": (first + i * 60 + 2) * 1000} for i in (0, 700, 1500, 2900)]
+    chat = tmp_path / "chat.jsonl"
+    chat.write_text("\n".join(rows) + "\n")
+    monkeypatch.setattr(st.conversation, "find_transcript", lambda *_a, **_k: chat)
+    names = {c["id"]: c["name"] for c in st.children({"fan": fan, "sessionId": SID}, running=True, projects=tmp_path)}
+    assert names == {f"b{i}": f"Look at lamp {i}" for i in (0, 700, 1500, 2900)}
+    reads: list[int] = []
+    monkeypatch.setattr(st, "_time_after", lambda *_a: reads.append(1))
+    st.children({"fan": fan, "sessionId": SID}, running=True, projects=tmp_path)
+    assert not reads        # what was found is kept: the file is not searched again

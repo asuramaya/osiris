@@ -49,6 +49,7 @@ function ownClock(iso) { var d = new Date(iso); return isNaN(d) ? '' : d.toLocal
 // The small line under a message: only what the record proves
 function ownFate(it) {
   var m = it.midway; if (!m) return '';
+  if (m.waiting && /^\/(compact|settle)\b/.test(String(it.text || '').trim())) return 'Runs between two turns';   // a command, not words to read
   return m.waiting ? 'Sent, not read yet' : m.read ? 'Sent while it was working · read at ' + ownClock(m.read) : '';
 }
 function ownFateHtml(it) { var f = ownFate(it); return f ? '<footer class="own-fate">' + homeText(f) + '</footer>' : ''; }

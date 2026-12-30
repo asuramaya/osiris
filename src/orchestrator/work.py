@@ -164,9 +164,11 @@ def _title_of(words: str, project: str = "") -> str:
 
 
 _NEEDS_YOU = re.compile(
-    # "Operator 2026-12-26: ..." or a verb of reporting after the word tells of a wish: no call
-    r"^\s*(?:operator\b(?!\s*\(\s*\d|\s+(?:\d|approvals? of\s+\d|said\b|asked\b|wrote\b|wants?\b|"
-    r"wished?\b|told\b|ruled\b))|"
+    # "Operator 2026-12-26: ...", "Operator, 29 December: ..." or a verb of reporting after the word
+    # reports a wish: no call
+    r"^\s*(?:operator\b(?!\s*\(\s*\d|,?\s+(?:on\s+)?(?:\d|approvals? of\s+\d|said\b|asked\b|"
+    r"wrote\b|wants?\b|wished?\b|told\b|ruled\b|approved\b|chose\b|confirmed\b|agreed\b|answered\b|"
+    r"reported\b|noticed\b|stopped\b))|"
     r"owed to (?:the )?operator|for the operator)|"
     r"\boperator (?:answers?|decisions?|tests?|approval|review|to decide|needs?|must|should)\b"
     r"[^.]{0,30}\b(?:owed|needed|required|pending|first)\b", re.I)

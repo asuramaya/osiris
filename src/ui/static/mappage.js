@@ -112,7 +112,7 @@ function mpOnly(d) {
 function mpProjects() {
   if (!MP.open && typeof ACTIVE_SURFACE !== 'undefined' && ACTIVE_SURFACE === 'browse') return false;   // the dots
   TB.drawn = ''; if (!MP.open && typeof tablePaint === 'function') tablePaint();
-  if (GM.data && document.getElementById('gm-stage') && !gmOwn()) { if (TIE.ref) tieLeave(); if (GM.into || IM.name) gmInto(''); GM.data = GM.at ? GM.kept.get(GM.at) || GM.data : GM.live || GM.data; gmTake(GM.data, GM.at); gmFit(false); }
+  if (GM.data && document.getElementById('gm-stage') && !gmOwn()) { if (TIE.ref) tieLeave(); if (GM.into || IM.name) gmInto(''); GM.data = GM.at ? GM.kept.get(gmTimeKey(GM.at)) || GM.data : GM.live || GM.data; gmTake(GM.data, GM.at); gmFit(false); }
   mpFindSoon(0); mpHead(); return true;
 }
 function mpWords(q) { TB.q = q; TB.drawn = ''; mpFindSoon(250); mpAgain(); }

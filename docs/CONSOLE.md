@@ -399,7 +399,9 @@ move, turn the wheel to come nearer, and press a thing to go one step in:
 - **An agent** pressed opens its conversation at the right.
 - **The filters** are the table's: the groups, **Filter by words** and the projects chosen in the bar at the top.
   What you choose here stays chosen in the table, and the other way round.
-- **The slider** at the foot shows the picture as it was at an earlier time.
+- **The slider** at the foot shows the picture as it was at an earlier time. Beside it you choose how
+  far back it goes: 14 days, 30 days, or All, from the first day on. The lines between agents count
+  the messages of all the time you chose.
 - **What is not drawn** is said under the picture with its number; press the number to see those things as a table.
 - **Show all as dots** draws every single thing at once, with **Today**, **This week** and **Everything** to choose how far
   back. How the dots are laid out is a group in Settings.

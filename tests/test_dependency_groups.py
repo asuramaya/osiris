@@ -1,3 +1,4 @@
+# ruff: noqa: E501
 """The packages split into a small set and the `full` group stays true: what a small install runs
 never imports a package of the group, the default stays the whole set, and the lock agrees."""
 from __future__ import annotations
@@ -22,11 +23,44 @@ def _names(spec: str) -> str:
     return re.split(r"[<>=!~\[ ;]", spec, maxsplit=1)[0].lower()
 
 
-def test_the_group_and_the_small_set_do_not_overlap_and_the_default_is_everything() -> None:
+def test_the_group_and_the_small_set_do_not_overlap_and_the_default_is_the_small_set() -> None:
     base = {_names(s) for s in PYPROJECT["project"]["dependencies"]}
     full = {_names(s) for s in FULL}
     assert full == set(IMPORTS) and not base & full
-    assert set(PYPROJECT["tool"]["uv"]["default-groups"]) == {"full", "dev"}
+    # a bare `uv sync` is the small set plus the developer tools; the whole set is asked for by name
+    assert PYPROJECT["tool"]["uv"]["default-groups"] == ["dev"]
+
+
+def test_everything_that_runs_uv_for_the_whole_set_names_the_group() -> None:
+    """A bare `uv sync` takes the packages of the `full` group away. Nothing that ships may run one
+    where the whole set is needed: the deploy, the bring-up script, the snapshot, the image, the launcher."""
+    must = {
+        "deploy/up.sh": ["uv run --group full alembic", "uv run --group full uvicorn", "uv run --group full arq"],
+        "scripts/update_deploy_snapshot.sh": ["uv sync --quiet --group full"],
+        "Dockerfile": ["uv sync --frozen --no-dev --group full --no-install-project",
+                       "RUN uv sync --frozen --no-dev --group full\n"],
+        "osiris": ['flags="--group full"'],
+        ".github/workflows/ci.yml": ["uv sync --locked --group full"],
+    }
+    for name, needles in must.items():
+        text = (ROOT / name).read_text()
+        for needle in needles:
+            assert needle in text, f"{name} lacks {needle!r}"
+    bare = re.compile(r"uv (?:sync|run)(?![^\n]*(?:--group full|--no-default-groups))")
+    for path in [*(ROOT / "deploy").rglob("*.service"), *(ROOT / "deploy").rglob("*.sh"),
+                 ROOT / "Dockerfile", ROOT / "osiris"]:
+        for line in path.read_text().splitlines():
+            if line.lstrip().startswith("#") or "$flags" in line:
+                continue
+            assert not bare.search(line), f"{path.name}: {line.strip()}"
+
+
+def test_the_installer_names_the_group_for_a_worker_and_leaves_it_out_for_a_small_install() -> None:
+    from src.installer import group_flags
+
+    assert group_flags(True, "core") == ["--group", "full"]
+    assert group_flags(False, "full") == ["--group", "full"]
+    assert group_flags(False, "core") == ["--no-default-groups"]
 
 
 def test_the_lock_agrees_with_the_project_file() -> None:

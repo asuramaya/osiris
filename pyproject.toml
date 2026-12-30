@@ -141,9 +141,10 @@ faulthandler_timeout = 120
 
 [tool.uv]
 package = true
-# what runs on our machine stays the default; a small install is the explicit choice
-# (`uv sync --no-default-groups`, which ./osiris does for a small install)
-default-groups = ["full", "dev"]
+# The default is the small set plus the developer tools. Whatever needs the whole set says so:
+# `uv sync --group full` (the deploy, the worker, the Docker image), and a small install says
+# `--no-default-groups`. Nothing here runs a bare `uv sync` that would take packages away.
+default-groups = ["dev"]
 
 # task #69 (ruling 45b074bf): the `osiris` console-script — CWD/PYTHONPATH must never matter
 # for the operator (the exact class 3e96c10e's cousin closes). `packages = ["src"]` installs
