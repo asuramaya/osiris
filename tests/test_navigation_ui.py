@@ -439,7 +439,7 @@ def test_on_a_phone_agents_and_map_are_tabs_in_the_bottom_bar(chromium_available
     assert got["rail"] is False
     assert "backup" not in got["items"] and "settings" not in got["items"]       # those two are behind More
     assert got["map"] == "Map" and got["back"] == "Agents"
-    assert "needs:Open what needs you" in got["sheet"] and "mail:Open Mail" in got["sheet"] and "backups:Open Backups" in got["sheet"] and "settings:Open Settings" in got["sheet"]
+    assert "needs:Open what is for you" in got["sheet"] and "mail:Open Mail" in got["sheet"] and "backups:Open Backups" in got["sheet"] and "settings:Open Settings" in got["sheet"]
     assert "v=chat" in got["needs"][0] and "open=global" in got["needs"][0]   # the page itself, which asks one question at a time
     assert not got["errors"], got["errors"]
 
@@ -477,11 +477,11 @@ def test_resume_all_start_box_digest_and_the_quiet_line_in_the_page(chromium_ava
             await page.click("[data-hi=confirm-all]")
             out["ask"] = await page.inner_text(".home-confirm")
             await page.click("[data-hi=resume-all]"); await _posted(page, calls, "/home/resume")
-            await page.evaluate("openDetails('global', 'running', null)"); await _seen(page, "[data-side-part=start]")
-            await page.click("[data-side-part=start]"); await page.click(".sd-list .sd-open >> nth=0"); await _seen(page, ".sd-read textarea")
-            out["last_worked"] = await page.inner_text(".sd-read"); out["ask_first"] = await page.get_attribute(".sd-read textarea", "placeholder")
-            await page.fill(".sd-read textarea", "Please carry on")
-            await page.click(".sd-read button[type=submit]"); await _posted(page, calls, "/home/start")
+            await _seen(page, "[data-seat-open]")
+            await page.locator("[data-seat-open]").first.click(); await _until(page, "!!document.getElementById('talk-text') && TALK.job && TALK.job.indexOf('seat:') === 0")
+            out["ask_first"] = await page.get_attribute("#talk-text", "placeholder")
+            await page.fill("#talk-text", "Please carry on")
+            await page.keyboard.press("Enter"); await _posted(page, calls, "/home/start")
             out["posts"] = [(pth, b) for m, pth, b in calls if m == "POST" and pth.startswith("/home/")]
             await page.evaluate("openDetails('global', '', null)"); await _seen(page, "[data-hi=confirm-all]")
             await page.evaluate("HOME_DATA.unsure = true; talkPaintFrame()")
@@ -492,7 +492,7 @@ def test_resume_all_start_box_digest_and_the_quiet_line_in_the_page(chromium_ava
     got = _run(go())
     assert got["resume"] == "Resume all 2 stopped sessions…" and "costs money" in got["ask"]
     assert ("/home/resume", {"sessions": ["j2", "j3"]}) in got["posts"]
-    assert "Last worked" in got["last_worked"] and got["ask_first"] == "First message (optional)"
+    assert "Sending starts it again" in got["ask_first"]
     assert ("/home/start", {"seat": "seat:x", "text": "Please carry on"}) in got["posts"]
     assert got["unsure"] == "These states are from the last saved report and may be out of date."
     assert not got["errors"], got["errors"]
@@ -517,16 +517,16 @@ def test_a_first_message_survives_the_trust_question(chromium_available: bool) -
             browser, page, errors = await _console(p, 1440, calls)
             await page.evaluate("openDetails('global', 'running', null)"); await _until(page, "typeof homeLoad === 'function' && typeof detPaint === 'function' && !!HOME_DATA")
             # the agents not running arrive a moment after the first answer on a busy machine: read again and wait for them
-            await page.evaluate("homeLoad().then(() => detPaint(true))"); await page.wait_for_selector("[data-side-part=start]", state="attached", timeout=20000)
+            await page.evaluate("homeLoad().then(() => detPaint(true))"); await page.wait_for_selector("[data-seat-open]", state="attached", timeout=20000)
             out: dict[str, Any] = {"errors": errors}
-            await page.click("[data-side-part=start]"); await page.click(".sd-list .sd-open >> nth=0"); await _seen(page, ".sd-read textarea")
-            await page.fill(".sd-read textarea", "trusty")
-            await page.click(".sd-read button[type=submit]")
+            await page.locator("[data-seat-open]").first.click(); await _until(page, "!!document.getElementById('talk-text') && TALK.job && TALK.job.indexOf('seat:') === 0")
+            await page.fill("#talk-text", "trusty")
+            await page.keyboard.press("Enter")
             # the refusal comes back when it comes back: a busy computer needs longer than a fixed wait
-            await page.wait_for_function("sessionStorage.getItem('osiris.start.first') && document.querySelector('.sd-read .home-result')", timeout=20000); await page.wait_for_timeout(300)
-            out["box"] = await page.eval_on_selector(".sd-read textarea", "e => e.value")
+            await page.wait_for_function("sessionStorage.getItem('osiris.start.first') && document.querySelector('#talk-box .home-result')", timeout=20000); await page.wait_for_timeout(300)
+            out["box"] = await page.eval_on_selector("#talk-text", "e => e.value")
             out["kept"] = await page.evaluate("sessionStorage.getItem('osiris.start.first')")
-            out["said"] = await page.inner_text(".sd-read .home-result")
+            out["said"] = await page.inner_text("#talk-box .home-result")
             # the agent is started from the list after the trust answer: it now runs, the words are offered again
             await page.evaluate("window.homeLoad = async () => {}")   # the poll must not overwrite what the test sets up, however slow the computer is
             await page.evaluate("HOME_DATA.startable = []; HOME_DATA.sessions.push({id: 'j9', name: 'Dee', project: 'alpha', state: 'idle', line: '', at: new Date().toISOString(), can: ['send'], object: null, url: '', session: 'j9'}); detPaint(true)")
@@ -574,23 +574,21 @@ def test_a_search_hit_for_a_closed_thread_opens_its_story_and_says_closed(chromi
     assert not got["errors"], got["errors"]
 
 
-def test_unread_means_one_thing_in_the_bar_the_tab_and_the_heading(chromium_available: bool) -> None:
+def test_unread_means_one_thing_in_the_bar_and_at_the_messages_button(chromium_available: bool) -> None:
     async def go() -> dict[str, Any]:
         from playwright.async_api import async_playwright
         calls: list[tuple[str, str, Any]] = []
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 1440, calls)
-            await page.evaluate("openDetails('global', '', null)"); await _until(page, "!!DET.data && !!DET.data.mail && !!document.querySelector('[data-side-tab=mail]')")
+            await page.evaluate("openDetails('global', '', null)"); await _until(page, "!!DET.data && !!DET.data.mail && !!document.querySelector('[data-side-tab]')")
             out: dict[str, Any] = {"errors": errors}
-            count = "(document.querySelector('[data-side-tab=mail] .sd-n') || {}).textContent || ''"
-            await page.evaluate("DET.data.mail.waiting = 7; detPaint(true)"); out["seven"] = await page.evaluate(count)
-            await page.evaluate("DET.data.mail.waiting = 0; detPaint(true)"); out["none"] = await page.evaluate(count)
+            out["tab"] = await page.evaluate("!!document.querySelector('[data-side-tab=mail]')")      # Messages are not a tab at the right
             out["chin"] = await page.evaluate("(document.querySelector('.chin-unread .chin-text') || {}).textContent || ''")
             await browser.close()
             return out
 
     got = _run(go())
-    assert got["seven"] == "7" and got["none"] == ""         # nothing unread: no number, never a 0
+    assert got["tab"] is False                               # the number stands at the Messages button and in the bar, not on a tab
     assert "1" in got["chin"]                                # the bar reads the same /messages count the mail does
     assert not got["errors"], got["errors"]
 
@@ -645,20 +643,22 @@ def test_the_top_bar_says_what_is_open_over_the_page(chromium_available: bool) -
     assert _run(go()) == ["Agents", "Backups", "Settings", "Agents"]
 
 
-def test_agents_not_running_come_last_in_the_running_group(chromium_available: bool) -> None:
+def test_agents_not_running_are_not_in_the_running_tab_their_row_in_the_list_has_start(chromium_available: bool) -> None:
     async def go() -> list[str]:
         from playwright.async_api import async_playwright
         calls: list[tuple[str, str, Any]] = []
         async with async_playwright() as p:
             browser, page, _errors = await _console(p, 1440, calls)
             await page.evaluate("openDetails('global', '', null)"); await _seen(page, "[data-hi=confirm-all]")
-            await page.evaluate("openDetails('global', 'running', null)"); await _seen(page, "[data-side-part=start]")
+            await page.evaluate("openDetails('global', 'running', null)"); await _until(page, "!!document.querySelector('#det-host .sd-tab[aria-selected=true]')")
+            await page.wait_for_timeout(600)
             order = await page.evaluate("[...document.querySelectorAll('.sd-part')].map(e => e.dataset.sidePart)")
+            row = await page.evaluate("!!document.querySelector('.crew-off [data-crew=start]')")
             await browser.close()
-            return order
+            return order + (["row"] if row else [])
 
     order = _run(go())
-    assert order[-1] == "start" and "start" not in order[:-1]
+    assert "start" not in order and order[-1:] == ["row"]     # Start has one place: the row of the agent in the list
 
 
 def _type(page: Any, text: str) -> Any:
@@ -1479,7 +1479,7 @@ def test_the_foot_of_a_working_conversation_is_patched_where_it_stands_and_nothi
     assert not got["errors"], got["errors"]
 
 
-def test_the_status_is_three_lines_at_most_at_the_foot_of_the_right_and_a_press_shows_all_of_it(chromium_available: bool) -> None:
+def test_the_status_is_four_lines_at_most_at_the_foot_of_the_right_and_a_press_shows_all_of_it(chromium_available: bool) -> None:
     async def go() -> dict[str, Any]:
         from playwright.async_api import async_playwright
         async with async_playwright() as p:
@@ -1501,7 +1501,7 @@ def test_the_status_is_three_lines_at_most_at_the_foot_of_the_right_and_a_press_
             return out
 
     got = _run(go())
-    assert got["lines"] == 3 and got["italic"] == "italic" and got["openLines"] > 2, got      # three lines at most (the band is 92 px), in italics; the whole text on a press
+    assert got["lines"] == 4 and got["italic"] == "italic" and got["openLines"] > 2, got      # four lines at most (the band is 128 px, the state on a line of its own), in italics; the whole text on a press
     assert "linear-gradient" in got["mask"], got                                                   # the words go out under the band's edge, not cut half through
     assert not got["errors"], got["errors"]
 
@@ -1714,11 +1714,13 @@ def test_the_tabs_at_the_right_keep_their_place_whatever_the_counts_on_them(chro
         from playwright.async_api import async_playwright
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 1440, [])
-            await page.evaluate("openDetails('global', '', null)"); await _until(page, "!!DET.data && !!DET.data.mail && !!document.querySelector('[data-side-tab=mail]')")
+            await page.evaluate("openDetails('global', '', null)"); await _until(page, "!!DET.data && !!document.querySelector('[data-side-tab=work]')")
             at = "[...document.querySelectorAll('[data-side-tab]')].map(e => Math.round(e.getBoundingClientRect().left))"
-            await page.evaluate("DET.data.mail.waiting = 0; detPaint(true)"); none = await page.evaluate(at)
-            await page.evaluate("DET.data.mail.waiting = 7; detPaint(true)"); seven = await page.evaluate(at)
-            await page.evaluate("DET.data.mail.waiting = 12; detPaint(true)"); twelve = await page.evaluate(at)
+            ask = ("n => { DET.data.needs = Array.from({length: n}, (_, i) => ({ source: 'thread', id: 'q' + i, title: 'Which colour?', project: 'alpha', "
+                   "who: 'Ada', since: new Date().toISOString(), acts: ['answer'], label: 'Needs you' })); detPaint(true); }")
+            await page.evaluate(ask, 0); none = await page.evaluate(at)
+            await page.evaluate(ask, 7); seven = await page.evaluate(at)
+            await page.evaluate(ask, 12); twelve = await page.evaluate(at)
             await browser.close()
             return {"none": none, "seven": seven, "twelve": twelve, "errors": errors}
     got = _run(go())
@@ -1920,7 +1922,7 @@ def test_a_short_project_conversation_starts_under_the_bar_and_a_long_one_stands
                 browser, page, errors = await _console(p, 1440, [])
 
                 def msg(i: int) -> dict[str, Any]:
-                    return {"id": i, "from": f"Ada{i % 9}", "to": [f"Bo{i % 7}"], "text": f"Message {i} about the yard lamp.", "at": _ISO, "ask": False, "event": False, "thread": i, "reply_to": None}
+                    return {"id": i, "from": f"Ada{i % 9}", "to": ["You"], "text": f"Message {i} about the yard lamp.", "at": _ISO, "ask": False, "event": False, "thread": i, "reply_to": None}
 
                 def serve(count: int) -> Any:
                     async def more(route: Any) -> None:
@@ -1936,9 +1938,9 @@ def test_a_short_project_conversation_starts_under_the_bar_and_a_long_one_stands
                 await page.reload()
                 await _until(page, "!!document.querySelector('#nav-items .lens-item') && !!HOME_DATA")
                 await page.evaluate("talkOpenProject('alpha', false)")
-                await _until(page, "document.querySelector('#talk-body .pp-line')")
+                await _until(page, "document.querySelector('#talk-body .pp-msg')")
                 await page.wait_for_timeout(500)
-                out[str(count)] = await page.evaluate("""() => { const b = document.getElementById('talk-body'), l = [...b.querySelectorAll('.pp-line')], first = l[0].getBoundingClientRect(), last = l[l.length - 1].getBoundingClientRect(), box = b.getBoundingClientRect(); return { gap: Math.round(first.top - box.top), lastIn: last.bottom <= box.bottom + 2 && last.top >= box.top, scrolls: b.scrollHeight > b.clientHeight + 4 }; }""")
+                out[str(count)] = await page.evaluate("""() => { const b = document.getElementById('talk-body'), l = [...b.querySelectorAll('.pp-msg')], first = l[0].getBoundingClientRect(), last = l[l.length - 1].getBoundingClientRect(), box = b.getBoundingClientRect(); return { gap: Math.round(first.top - box.top), lastIn: last.bottom <= box.bottom + 2 && last.top >= box.top, scrolls: b.scrollHeight > b.clientHeight + 4 }; }""")
                 out[str(count)]["errors"] = errors
                 await browser.close()
             return out

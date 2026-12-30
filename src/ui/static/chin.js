@@ -13,7 +13,7 @@ const CHIN_POLL_MS = 15000, CHIN_SAY_MS = 9000, CHIN_PLAN_WARN = 90;
 // rank: 1 is kept longest when the bar is too narrow. go: the page it opens, or 'sheet'.
 const CHIN_ITEMS = [
   { key: 'agents', label: 'Agents working and idle', glyph: '\u25B6', rank: 2, go: 'conversations', open: 'Agents' },
-  { key: 'needs', label: 'What needs you', glyph: '\u2691', rank: 1, go: 'needs', open: 'what needs you' },
+  { key: 'needs', label: 'What is for you', glyph: '\u2691', rank: 1, go: 'needs', open: 'what is for you' },
   { key: 'unread', label: 'Unread messages', glyph: '\u2709', rank: 3, go: 'mail', open: 'Mail' },
   { key: 'plan', label: 'Claude plan used', glyph: '\u25D0', rank: 4, go: 'sheet', open: 'the details' },
   { key: 'backup', label: 'Last backup', glyph: '\u26C1', rank: 5, go: 'backups', open: 'Backups' },
@@ -94,10 +94,10 @@ function chinForms(key, f) {
       say: chinCount(w, 'agent is', 'agents are') + ' working and ' + i + (i === 1 ? ' is' : ' are') + ' idle.' };
   }
   if (key === 'needs') {
-    if (!f.needs) return gone('Needs you');
+    if (!f.needs) return gone('For you');
     var n = f.needs.n;
-    var words = n === 0 ? 'Nothing needs you' : n === 1 ? '1 needs you' : n + ' need you';
-    return { words: words, short: words, icons: String(n), say: (n === 0 ? 'Nothing needs you.' : n === 1 ? '1 thing needs you.' : n + ' things need you.') };
+    var words = n === 0 ? 'Nothing for you' : n + ' for you';
+    return { words: words, short: words, icons: String(n), say: (n === 0 ? 'Nothing is for you.' : n === 1 ? '1 thing is for you.' : n + ' things are for you.') };
   }
   if (key === 'unread') {
     if (!f.unread) return gone('Unread');

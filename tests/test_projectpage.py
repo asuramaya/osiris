@@ -29,7 +29,7 @@ def _run(script: str) -> Any:
 
 
 @needs_node
-def test_what_is_said_to_the_console_stands_whole_with_a_word_and_agent_talk_is_one_line_that_opens() -> None:
+def test_what_is_said_with_the_console_stands_whole_with_a_word_and_agent_talk_is_not_on_this_page() -> None:
     got = _run("""
       const items=[M(1,'Ada',['Bo','Cy','Di','Ed'],'Please read the shed plan. It is long and has many parts.'),
         M(2,'Bo',['Ada'],'Read it, it is fine.',{thread:1,reply_to:1}),
@@ -38,10 +38,8 @@ def test_what_is_said_to_the_console_stands_whole_with_a_word_and_agent_talk_is_
       return {html:r.ppFlowHtml(items,Date.now()), threads:r.ppThreads(items).map(t=>[t.m.id,t.replies.length])};""")
     html = got["html"]
     assert got["threads"] == [[1, 1], [3, 1]]                                   # replies sit under their first message, notices are none
-    assert html.count("<details") == 1 and "to Bo, Cy, Di, Ed" in html          # one message to four agents stands once
+    assert "<details" not in html and "Please read the shed plan." not in html   # what the agents say to each other stands under Messages only
     assert 'class="rm-word ask">Question<' in html and "May the door be blue?" in html and "Yes, blue." in html
-    assert "1 reply" in html and "Please read the shed plan." in html           # the title line, the whole text inside
-    assert html.index("details") < html.index("Question")                       # time order
 
 
 @needs_node
@@ -59,10 +57,10 @@ def test_the_box_goes_to_the_one_last_written_to_else_everyone_and_a_title_skips
 def test_the_same_words_sent_one_by_one_to_several_agents_stand_once_and_days_are_told_apart() -> None:
     got = _run("""
       const at=(m)=>'2026-12-25T10:'+m+':00Z', day2='2026-12-26T09:00:00Z';
-      const items=[M(1,'Ada',['Bo'],'When this wraps up, tell me.',{at:at('01')}), M(2,'Ada',['Cy'],'When this wraps up, tell me.',{at:at('02')}),
-        M(3,'Ada',['Di'],'When this wraps up, tell me.',{at:at('03')}), M(4,'Bo',['Ada'],'Will do.',{at:at('05'),thread:1,reply_to:1}),
-        M(5,'Cy',['Ada'],'Me too.',{at:at('06'),thread:2,reply_to:2}),
-        M(6,'Ada',['Bo'],'Another thing.',{at:at('04')}), M(7,'Ada',['Bo'],'When this wraps up, tell me.',{at:day2})];
+      const items=[M(1,'You',['Bo'],'When this wraps up, tell me.',{at:at('01')}), M(2,'You',['Cy'],'When this wraps up, tell me.',{at:at('02')}),
+        M(3,'You',['Di'],'When this wraps up, tell me.',{at:at('03')}), M(4,'Bo',['You'],'Will do.',{at:at('05'),thread:1,reply_to:1}),
+        M(5,'Cy',['You'],'Me too.',{at:at('06'),thread:2,reply_to:2}),
+        M(6,'You',['Bo'],'Another thing.',{at:at('04')}), M(7,'You',['Bo'],'When this wraps up, tell me.',{at:day2})];
       const t=r.ppThreads(items), html=r.ppFlowHtml(items,Date.parse('2026-12-26T12:00:00Z'));
       return {n:t.length, first:{to:t[0].m.to,replies:t[0].replies.map(x=>x.id)}, days:(html.match(/class="pp-day"/g)||[]).length,
               labels:[...html.matchAll(/class="pp-day"><span>([^<]*)</g)].map(m=>m[1]), follow:r.PP.follow};""")
@@ -75,11 +73,11 @@ def test_the_same_words_sent_one_by_one_to_several_agents_stand_once_and_days_ar
 @needs_node
 def test_a_thread_stands_where_its_last_word_was_said_with_who_spoke_last() -> None:
     got = _run("""
-      const items=[M(1,'Ada',['Bo'],'An old question about the shed.'), M(2,'Cy',['Di'],'A new matter entirely, started later.'),
-        M(3,'Bo',['Ada'],'The answer comes an hour later.',{thread:1,reply_to:1})];
+      const items=[M(1,'You',['Bo'],'An old question about the shed.'), M(2,'You',['Di'],'A new matter entirely, started later.'),
+        M(3,'Bo',['You'],'The answer comes an hour later.',{thread:1,reply_to:1})];
       const t=r.ppThreads(items), html=r.ppFlowHtml(items,Date.now());
-      return {order:t.map(x=>x.m.id), last:r.ppLast(t[1]).from, line:/1 reply, newest from (\\w+)/.exec(html)};""")
-    assert got["order"] == [2, 1] and got["last"] == "Bo" and got["line"][1] == "Bo"   # the answered one is at the foot
+      return {order:t.map(x=>x.m.id), last:r.ppLast(t[1]).from, newest:html.indexOf('A new matter') < html.indexOf('The answer comes')};""")
+    assert got["order"] == [2, 1] and got["last"] == "Bo" and got["newest"] is True   # the answered one is at the foot
 
 
 @needs_node
@@ -164,22 +162,6 @@ def test_the_box_leaves_out_agents_without_a_name_and_offers_no_choice_when_one_
       return {names, one, two:box.html, all:r.ppNames(P.items)};""")
     assert got["names"] == ["Rho"] and "pp-to-line" not in got["one"] and "pp-say" in got["one"]   # one agent: nothing to choose
     assert got["all"] == ["Rho", "Sol"] and "pp-to-line" in got["two"] and "without" not in got["two"]
-
-
-@needs_node
-def test_lines_between_the_same_two_agents_that_follow_each_other_stand_as_one_line_that_opens_to_every_one() -> None:
-    got = _run("""
-      const at=h=>'2026-12-25T'+h+':00:00Z';
-      const items=[M(1,'Cy',['Dee'],'Please look at the lists.',{at:at('09')}), M(2,'Cy',['Dee'],'Also the titles.',{at:at('10')}),
-        M(3,'Dee',['Cy'],'The lists are done.',{at:at('11')}), M(4,'Ada',['Bo'],'Something else.',{at:at('11')}),
-        M(5,'Cy',['Dee'],'One more thing, much later.',{at:at('20')}), M(6,'Bo',['You'],'Shall I?',{at:at('21'),ask:true,open_for:['You']}),
-        M(7,'Cy',['Dee'],'And a day later.',{at:'2026-12-26T09:00:00Z'})];
-      const runs=r.ppRuns(r.ppThreads(items), Date.parse('2026-12-26T12:00:00Z')).map(x=>x.one?['one',x.one.m.id]:x.list.map(t=>t.m.id));
-      const html=r.ppFlowHtml(items, Date.parse('2026-12-26T12:00:00Z'));
-      return {runs, runCount:(html.match(/pp-run"/g)||[]).length, three:/3 messages, newest from Dee/.test(html), all:[1,2,3,4,5,7].every(i=>html.includes('data-pp-id="'+i+'"'))};""")
-    assert got["runs"][0] == [1, 2, 3] and got["runs"][1] == [4]          # the same two agents, close in time, one day: one line
-    assert got["runCount"] == 1 and got["three"]                           # a single line is not made a group
-    assert got["all"]                                                      # every one of them is still there to open
 
 
 @needs_node

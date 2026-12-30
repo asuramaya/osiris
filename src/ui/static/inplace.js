@@ -92,6 +92,11 @@ function inplaceFill(root) {
 // The line of commands above the message box of an agent's chat
 function inplaceStripHtml(job) {
   var list = job ? inplaceShells(job).filter(function(k) { return !inplaceStepInSight(job, k); }) : []; if (!list.length) return '';
+  // one command stands with its name and can be opened here; several are one line that opens the list at the right, where they all stand
+  if (list.length > 1) {
+    var live = list.filter(function(k) { return k.running; }).length;
+    return '<section class="rm-strip" aria-label="Commands"><button type="button" class="rm-head rm-many" data-head="helpers" title="Open the list of commands"><i class="home-dot ' + (live ? 'working' : 'finished') + '" aria-hidden="true"></i><span class="rm-name">' + (live === list.length ? list.length + ' commands running' : list.length + ' commands, ' + live + ' running') + '</span></button></section>';
+  }
   return '<section class="rm-strip" aria-label="Commands">' + list.map(function(k) { return inplaceCmdHtml(k, job); }).join('') + '</section>';
 }
 function inplaceStripPaint() {

@@ -1,7 +1,7 @@
 # ruff: noqa: E501, E702
 """The right side: the same five tabs in the same place at every level, and a Status at the foot at one height.
 
-Everything, a project and an agent show Files, Work, Messages, Running and History, in that order. The tab strip
+Everything, a project and an agent show Files, Work, Running and History, in that order. The tab strip
 stands at the same y and the Status at the same y and height at each level, so nothing moves when the level changes.
 At the top level Files lists the projects, each as a line that opens onto its folders.
 """
@@ -13,7 +13,7 @@ from typing import Any
 from tests.test_navigation_ui import _ISO, _console, _run, _until, chromium_available  # noqa: F401
 
 _LEVELS = ["global", "project:alpha", "agent:j1"]
-_TABS = ["Files", "Work", "Messages", "Running", "History"]
+_TABS = ["Files", "Work", "Running", "History"]
 _MEASURE = """(() => {
   const r = e => e && e.getBoundingClientRect();
   const tabs = [...document.querySelectorAll('#det-host .sd-tab')], st = document.querySelector('#det-host .sd-status');
@@ -31,7 +31,7 @@ def test_every_level_has_the_same_tabs_and_a_status_that_stays_put(chromium_avai
             out: dict[str, Any] = {"errors": errors, "at": {}}
             for level in _LEVELS:
                 await page.evaluate(f"openDetails('{level}', 'work', null)")
-                await _until(page, f"!!DET.scope && DET.scope.kind === '{level.split(':')[0]}' && document.querySelectorAll('#det-host .sd-tab').length === 5")
+                await _until(page, f"!!DET.scope && DET.scope.kind === '{level.split(':')[0]}' && document.querySelectorAll('#det-host .sd-tab').length === 4")
                 await _until(page, "!!document.querySelector('#det-host .sd-status')")
                 out["at"][level] = await page.evaluate(_MEASURE)
             await browser.close()
@@ -43,7 +43,7 @@ def test_every_level_has_the_same_tabs_and_a_status_that_stays_put(chromium_avai
     for level, m in got["at"].items():
         assert m["names"] == _TABS, (level, m["names"])
         assert (m["y"], m["x"], m["sh"]) == (first["y"], first["x"], first["sh"]), (level, m, first)
-        assert m["sh"] == 92 and m["sy"] + m["sh"] <= m["bottom"], (level, m)
+        assert m["sh"] == 128 and m["sy"] + m["sh"] <= m["bottom"], (level, m)
 
 
 def test_files_at_the_top_level_lists_the_projects(chromium_available: bool) -> None:  # noqa: F811
@@ -82,7 +82,7 @@ def test_one_row_shape_one_left_edge_one_size_in_every_tab_at_every_level(chromi
             browser, page, errors = await _console(p, 1500, calls)
             out: dict[str, Any] = {"errors": errors, "at": {}}
             for level in _LEVELS:
-                for tab in ("files", "work", "mail", "running", "history"):
+                for tab in ("files", "work", "running", "history"):
                     await page.evaluate(f"openDetails('{level}', '{tab}', null)")
                     await _until(page, f"!!DET.scope && sideTab(DET) === '{tab}' && !!document.querySelector('#det-host .sd-tab[aria-selected=true]')")
                     await page.wait_for_timeout(700)
@@ -95,18 +95,18 @@ def test_one_row_shape_one_left_edge_one_size_in_every_tab_at_every_level(chromi
     lefts: set[int] = set()
     seen = 0
     strips = {(m["strip"]["y"], tuple(m["strip"]["x"]), m["strip"]["sy"], m["strip"]["sh"]) for m in got["at"].values()}
-    assert len(strips) == 1, strips        # the tabs and the Status stand in one place at all three levels and in all five tabs
+    assert len(strips) == 1, strips        # the tabs and the Status stand in one place at all three levels and in all four tabs
     for place, m in got["at"].items():
         r = m["rows"]
         seen += r["n"]
         lefts |= set(r["lefts"])
         assert set(r["sizes"]) <= {13.0, 14.0}, (place, r)
         assert r["n"] == 0 or r["tall"] >= 32, (place, r)
-    assert seen >= 6, got["at"]            # the stub has rows to measure in more than one tab
+    assert seen >= 1, got["at"]            # the stub has a row to measure (the letters of the Messages tab were most of them, and are gone)
     assert len(lefts) == 1, lefts          # one left edge for the words of every row in every tab
 
 
-def test_on_a_phone_the_tabs_are_40_px_the_status_is_92_and_nothing_runs_off_the_side(chromium_available: bool) -> None:  # noqa: F811
+def test_on_a_phone_the_tabs_are_40_px_the_status_is_128_and_nothing_runs_off_the_side(chromium_available: bool) -> None:  # noqa: F811
     async def go() -> dict[str, Any]:
         from playwright.async_api import async_playwright
         calls: list[tuple[str, str, Any]] = []
@@ -125,7 +125,7 @@ def test_on_a_phone_the_tabs_are_40_px_the_status_is_92_and_nothing_runs_off_the
     got = _run(go())
     assert not got["errors"], got["errors"]
     m = got["m"]
-    assert m["names"] == _TABS and m["h"] >= 40 and m["x"] == 20 and m["sh"] == 92 and m["over"] <= 0 and m["side"], m
+    assert m["names"] == _TABS and m["h"] >= 40 and m["x"] == 20 and m["sh"] == 128 and m["over"] <= 0 and m["side"], m
 
 
 def test_a_count_and_its_word_have_a_gap_and_a_name_that_opens_has_no_arrow_before_it_on_the_drawn_page(chromium_available: bool) -> None:  # noqa: F811
@@ -725,7 +725,7 @@ def test_on_an_agents_page_the_list_has_no_heading_with_its_name_and_the_command
     assert not got["errors"], got["errors"]
     g = got["got"]
     assert "group" not in g["one"] and "group" in g["many"], g
-    assert g["words"] == ["1 asks you", "3 ask you", "7 unread", "2 running"] and g["tab"] == "running", g
+    assert g["words"] == ["1 for you", "3 for you", "7 unread", "2 running"] and g["tab"] == "running", g
 
 
 def test_an_agents_row_says_when_it_last_did_something_never_now(chromium_available: bool) -> None:  # noqa: F811

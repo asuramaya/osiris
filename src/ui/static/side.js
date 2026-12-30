@@ -7,22 +7,23 @@ if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   // on the page these are the other files' own names; a test gets them here
   Object.assign(globalThis, require('./home.js'), require('./details.js'), require('./lineage.js'));
 }
-const SIDE_TABS = [['files', 'Files'], ['work', 'Work'], ['mail', 'Messages'], ['running', 'Running'], ['history', 'History']];
+// Messages are not a tab here: they have one home, the middle (messages.js), at Global, a project and an agent
+const SIDE_TABS = [['files', 'Files'], ['work', 'Work'], ['running', 'Running'], ['history', 'History']];
 // the parts of a tab, in the order they stand; an empty part is not drawn
 const SIDE_PARTS = {
   work: [['yours', 'for you'], ['working', 'going on'], ['waiting', 'waiting'], ['finished', 'maybe done'], ['off', 'put off']],
   mail: [['mine', 'With you'], ['agents', 'Between agents'], ['auto', 'Automatic']],
-  running: [['on', 'helpers and commands'], ['start', 'not running']],
+  running: [['on', 'helpers and commands']],   // an agent that does not run has its row in the list, with Start there and nowhere else
 };
 // part: the chosen part by tab. limit: how many entries are drawn so far (more is drawn as the end of the list comes into view).
 const SIDE = { open: {}, undo: null, part: {}, limit: 40, watch: null, at: '', person: null, drawn: {}, files: null, filesJob: '', tabbed: '' };
 
-function sideTabOf(f) { return f === 'needs' ? 'work' : f === 'happened' || f === 'lineage' ? 'history' : f === 'helpers' || f === 'commands' ? 'running' : SIDE_TABS.some(function(t) { return t[0] === f; }) ? f : ''; }
+function sideTabOf(f) { return f === 'mail' ? 'mail' : f === 'needs' ? 'work' : f === 'happened' || f === 'lineage' ? 'history' : f === 'helpers' || f === 'commands' ? 'running' : SIDE_TABS.some(function(t) { return t[0] === f; }) ? f : ''; }
 function sideTab(st) { return sideTabAsked(st); }
 function sideTabAsked(st) { return sideTabOf(st.filter) || sideTabOf(detGroupOfKey(st.sel)) || 'work'; }
-// The same five tabs, in the same order, at every level, so a tab never moves. Files: for an agent its folder, for a project the
+// The same four tabs, in the same order, at every level, so a tab never moves. Files: for an agent its folder, for a project the
 // worktrees its agents work in, for everything each project's folders.
-function sideTabs() { return typeof msgsIs === 'function' && msgsIs() ? SIDE_TABS.filter(function(t) { return t[0] !== 'mail'; }) : SIDE_TABS; }   // while the message browser stands in the middle its number is at the Messages button
+function sideTabs() { return SIDE_TABS; }
 
 // Messages are conversations (convos.js) where the server has them, else the letters by person.
 function sideConvos() { return typeof CONVOS !== 'undefined' && CONVOS.on === true; }
@@ -32,6 +33,11 @@ function sideRows(st, ctx, filter) { return detRowsFor(Object.assign({}, st, { f
 // Work: what waits for the operator (asked by someone), and the open pieces of work by how they stand: going on, waiting, maybe done.
 // A piece nobody has taken is ordinary work that waits for somebody: it stands under waiting and says "nobody yet" where a name would
 // stand (detWorkState). What a program wrote is not work of the operator's: it is left out here, it is a notice.
+// What waits for you stands once: where the middle draws it (Global's For you, a project's With you page) the Work tab does not list it, and does not count it.
+function sideYoursInMiddle(st) {
+  var k = st && st.scope && st.scope.kind;
+  return typeof document !== 'undefined' && !!document.getElementById && ((k === 'global' && !!document.getElementById('ov-flow')) || (k === 'project' && !!document.getElementById('pp')));
+}
 function sideWork(st, ctx) {
   var needs = sideRows(st, ctx, 'needs'), asked = {}, out = { yours: [], working: [], waiting: [], finished: [], off: [] };
   needs.forEach(function(r) { if (r.raw.source === 'thread') asked[r.raw.id] = true; if (!r.raw.automatic) out.yours.push(r); });   // asked of the operator: for you
@@ -45,7 +51,7 @@ function sideWork(st, ctx) {
     out[w.state].push(r);
   });
   out.off = ((st.data && st.data.putOff) || []).map(function(i) { return { key: 'n:' + i.source + ':' + i.id, kind: 'off', title: i.headline || i.title, project: i.project, who: i.who, raw: i }; });
-  if (st.scope && st.scope.kind === 'global' && typeof document !== 'undefined' && document.getElementById && document.getElementById('ov-flow')) out.yours = [];   // on Global, where its own "For you" is drawn, it stands once, above the table
+  if (sideYoursInMiddle(st)) out.yours = [];
   if (st.scope && st.scope.kind !== 'global') out.off = out.off.filter(function(r) { return st.scope.kind === 'project' ? r.project === st.scope.id : false; });
   return out;
 }
@@ -88,7 +94,6 @@ function sideRunning(st, ctx) {
   var done = sideNest(all.filter(function(r) { return !r.running && !sideClearedHas(r.raw.job, r.raw.id) && !(r.raw.ended && now - r.raw.ended * 1000 > SIDE_FINISHED_MS); }));
   var undo = (SIDE.undo || []).length, head = done.length || undo ? [{ key: 'h:finished', kind: 'heading', title: 'Finished', count: done.length, cleared: undo }] : [];
   var out = { on: live.concat(head, done), runN: live.filter(function(r) { return !(typeof inplaceStale === 'function' && inplaceStale(r.raw)); }).length, done: done, start: [] };
-  if (sc.kind !== 'agent') out.start = (ctx.startable || []).filter(function(a) { return sc.kind === 'global' || a.project === sc.id; }).map(function(a) { return { key: 's:' + a.id, kind: 'start', title: a.name, project: a.project, at: a.last_worked, raw: a }; });
   return out;
 }
 // Mail by the people written with: one entry for one person (or one group of them), the newest first.
@@ -263,9 +268,9 @@ function sideStatusHtml(st) {
   return '<div class="hd-status hd-said"><b>Status</b><em>' + homeText(line) + '</em></div>';
 }
 // what the number on a tab counts, in words, for the hover and for a screen reader
-function sideNWords(tab, n) { return tab === 'work' ? n + (n === 1 ? ' asks you' : ' ask you') : tab === 'running' ? n + ' running' : n + ' unread'; }
+function sideNWords(tab, n) { return tab === 'work' ? n + ' for you' : tab === 'running' ? n + ' running' : n + ' unread'; }
 function sideTabsHtml(st, ctx) {
-  var on = sideTab(st), yours = st.data && st.data.needs ? sideRows(st, ctx, 'needs').filter(function(r) { return !r.raw.automatic; }).length : 0, mail = sideUnread(st);
+  var on = sideTab(st), yours = st.data && st.data.needs && !sideYoursInMiddle(st) ? sideRows(st, ctx, 'needs').filter(function(r) { return !r.raw.automatic; }).length : 0, mail = sideUnread(st);
   return sideTabs(st).map(function(t) {
     var n = t[0] === 'work' ? yours : t[0] === 'mail' ? mail : t[0] === 'running' && ctx ? sideRunning(st, ctx).runN : 0, name = t[1];
     return '<button type="button" role="tab" class="sd-tab" data-side-tab="' + t[0] + '" aria-selected="' + (t[0] === on) + '" tabindex="' + (t[0] === on ? 0 : -1) + '">' + name + (n ? '<span class="sd-n" aria-label="' + sideNWords(t[0], n) + '" title="' + sideNWords(t[0], n) + '">' + n + '</span>' : '<span class="sd-n" aria-hidden="true"></span>')   // the place of a count stays, so the tabs never move + '</button>';
@@ -284,7 +289,8 @@ function sidePartsHtml(tab, part, lists) {
   var parts = SIDE_PARTS[tab].filter(function(p) { return !lists || (lists[p[0]] && lists[p[0]].length); }); if (!parts.length) return '';
   if (tab === 'running' && parts.length === 1 && parts[0][0] === 'on') return '';   // one part needs no bar: the list says what it holds
   var bar = tab !== 'work' ? '' : '<div class="sd-bar" aria-hidden="true">' + parts.map(function(p) { return '<i class="' + p[0] + (p[0] === part ? ' on' : '') + '" style="flex-grow:' + lists[p[0]].length + '"></i>'; }).join('') + '</div>';
-  return bar + '<div class="sd-parts" role="group" aria-label="Which ones">' + parts.map(function(p) {
+  var cap = tab === 'work' ? '<p class="sd-cap">What is open here.</p>' : '';
+  return bar + cap + '<div class="sd-parts" role="group" aria-label="Which ones">' + parts.map(function(p) {
     return '<button type="button" class="sd-part" data-side-part="' + p[0] + '" aria-pressed="' + (p[0] === part) + '">' + (lists ? '<b' + (tab === 'work' ? ' class="' + p[0] + '"' : '') + '>' + (tab === 'running' && p[0] === 'on' ? lists.runN : lists[p[0]].length) + '</b> ' : '') + p[1] + '</button>'; }).join('') +
     '</div>';
 }

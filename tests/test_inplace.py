@@ -81,7 +81,8 @@ def test_finished_commands_go_by_themselves_after_an_hour_and_when_cleared() -> 
         "global.CREW={live:{sessions:{j:{children:[k('run',{running:true,ended:null}),k('fresh',{}),k('old',{ended:now-7200}),k('cleared',{}),k('h',{kind:'helper'})]}}}};"
         "process.stdout.write(JSON.stringify({ids:r.inplaceShells('j').map(c=>c.id),strip:r.inplaceStripHtml('j'),none:r.inplaceStripHtml('nobody')}))")
     assert got["ids"] == ["run", "fresh"]                                       # a helper is not a command; the old one is gone
-    assert got["strip"].count('class="rm-cmd') == 2 and got["none"] == ""
+    assert 'class="rm-cmd' not in got["strip"] and "2 commands, 1 running" in got["strip"] and 'data-head="helpers"' in got["strip"]   # several are one line that opens the list
+    assert got["none"] == ""
 
 
 @needs_node
@@ -192,7 +193,7 @@ def test_the_strip_leaves_out_a_command_that_is_a_running_step_of_the_chat_and_t
         "const pre=(id,o)=>{r.INPLACE.out[id]=o;const el={dataset:{cmdOut:id},textContent:'',scrollTop:0,clientHeight:1,scrollHeight:1};global.document.querySelectorAll=()=>[el];r.inplaceFill(document);return el.textContent};"
         "process.stdout.write(JSON.stringify({strip,both,none:pre('x',{}),empty:pre('y',{text:'',running:true,readable:true}),fg:pre('z',{text:'',running:true,readable:false}),fin:pre('w',{text:'',running:false,readable:true})}))")
     assert 'data-cmd="bg"' in got["strip"] and 'data-cmd="fg"' not in got["strip"]    # the one with a running step in the chat stands there once
-    assert 'data-cmd="fg"' in got["both"] and 'data-cmd="bg"' in got["both"]          # with no step in sight both are listed
+    assert "2 commands running" in got["both"] and 'data-cmd=' not in got["both"]      # with no step in sight there are two: one line
     assert got["none"] == "No output yet." and got["empty"] == "No output yet."
     assert "runs in the foreground" in got["fg"] and "when it ends" in got["fg"] and got["fin"] == "It printed nothing."
 

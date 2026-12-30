@@ -63,41 +63,16 @@ function ppFullHtml(t, now) {
     t.replies.map(function(r) { return '<div class="pp-re"><b>' + ppEsc(r.from) + '</b> <span class="talk-when">' + ppEsc(ppWhen(r.at, now)) + '</span>' + ppMd(r.text) + '</div>'; }).join('') +
     '<div class="pp-acts"><button type="button" class="ov-word" data-story="message:' + key + '">Story</button>' + (q ? '<button type="button" class="ov-word" data-pp="pick" data-id="' + key + '" aria-pressed="' + picked + '">' + (picked ? 'Answering' : 'Answer') + '</button><button type="button" class="ov-word" data-pp="decide" data-id="' + key + '"' + (PP.busy ? ' disabled' : '') + '>You decide</button><button type="button" class="ov-word" data-pp="later" data-id="' + key + '" aria-expanded="' + (PP.later === m.id) + '">Later</button>' : '') + '</div>' + (q && PP.later === m.id ? ppLaterHtml(key) : '') + '</article>';
 }
-function ppLineHtml(t, now) {
-  var m = t.m, n = t.replies.length, open = PP.open[m.id] ? ' open' : '';
-  return '<details class="rm-line pp-line" data-pp-id="' + ppEsc(String(m.id)) + '"' + open + '><summary><b class="pp-who">' + ppEsc(m.from) + '</b><span class="pp-to">' + ppEsc(ppToWords(m)) + '</span><span class="rm-t">' + ppEsc(ppFirst(m)) + '</span><span class="rm-m">' + ppEsc((n ? n + (n === 1 ? ' reply' : ' replies') + ', newest from ' + ppLast(t).from + ' · ' : '') + ppWhen(ppLast(t).at, now)) + '</span></summary><div class="rm-body">' +
-    ppMd(m.text) + t.replies.map(function(r) { return '<div class="pp-re"><b>' + ppEsc(r.from) + '</b> <span class="talk-when">' + ppEsc(ppWhen(r.at, now)) + '</span>' + ppMd(r.text) + '</div>'; }).join('') +
-    '<button type="button" class="pp-more" data-story="message:' + ppEsc(String(m.id)) + '">Story</button></div></details>';
-}
-// Lines between the same agents that follow each other, within a few hours of one another on one day, stand as one line that
-// opens to every one of them (each opens in turn to its text and its replies). Nothing is left out; the first line is the title.
-const PP_RUN_GAP = 3 * 3600000;
-function ppPair(m) { var s = {}; [m.from].concat(m.to || []).forEach(function(n) { if (n && !/^Everyone/.test(n)) s[String(n).toLowerCase()] = String(n); }); return Object.keys(s).sort().join('|'); }
-function ppRuns(threads, now) {
-  var out = [];
-  threads.forEach(function(t) {
-    if (ppAbout(t.m) || t.replies.some(ppAbout)) { out.push({ one: t }); return; }
-    var key = ppPair(t.m), prev = out[out.length - 1], at = Date.parse(ppLast(t).at);
-    var last = prev && prev.list ? prev.list[prev.list.length - 1] : null;
-    if (last && prev.key === key && key.indexOf('|') > 0 && at - Date.parse(ppLast(last).at) <= PP_RUN_GAP && ppDay(ppLast(last).at, now) === ppDay(ppLast(t).at, now)) prev.list.push(t);
-    else out.push({ key: key, list: [t] });
-  });
-  return out;
-}
-function ppRunHtml(list, now) {
-  var first = list[0], last = ppLast(list[list.length - 1]), n = list.reduce(function(a, t) { return a + 1 + t.replies.length; }, 0), open = PP.open[-first.m.id] ? ' open' : '';
-  var who = ppPair(first.m).split('|').map(function(k) { return [first.m.from].concat(first.m.to || []).filter(function(x) { return String(x).toLowerCase() === k; })[0] || k; }).join(' and ');
-  return '<details class="rm-line pp-line pp-run" data-pp-id="-' + ppEsc(String(first.m.id)) + '"' + open + '><summary><b class="pp-who">' + ppEsc(who) + '</b><span class="rm-t">' + ppEsc(ppFirst(first.m)) + '</span><span class="rm-m">' +
-    ppEsc(n + ' messages, newest from ' + last.from + ' · ' + ppWhen(last.at, now)) + '</span></summary><div class="rm-body">' + list.map(function(t) { return ppLineHtml(t, now); }).join('') + '</div></details>';
-}
 function ppFlowHtml(items, now) {
   PP.names = ppNames(items);
-  var day = '', out = ppRuns(ppThreads(items), now).map(function(r) {
-    var end = r.one ? ppLast(r.one) : ppLast(r.list[r.list.length - 1]), d = ppDay(end.at, now), line = d !== day ? '<p class="pp-day"><span>' + ppEsc(d) + '</span></p>' : ''; day = d;   // a thin line with the date between days
-    return line + (r.one ? ppFullHtml(r.one, now) : r.list.length > 1 ? ppRunHtml(r.list, now) : ppLineHtml(r.list[0], now));
+  var day = '', out = ppMine(ppThreads(items)).map(function(t) {
+    var end = ppLast(t), d = ppDay(end.at, now), line = d !== day ? '<p class="pp-day"><span>' + ppEsc(d) + '</span></p>' : ''; day = d;   // a thin line with the date between days
+    return line + ppFullHtml(t, now);
   }).join('');
-  return out || '<p class="home-quiet">Nothing has been said in this project yet.</p>';
+  return out || '<p class="home-quiet">Nothing has been said to you or by you in this project yet. What the agents say to each other is under Messages.</p>';
 }
+// This page is what is said with the operator; the talk of the whole project, agents with each other, has its one home under Messages.
+function ppMine(threads) { return threads.filter(function(t) { return ppAbout(t.m) || t.replies.some(ppAbout); }); }
 // Who the box writes to: the one last written to here, else the project's lead when it has one, else everyone in the project.
 // `names` are the agents of the project; `lead` is the name of the one that leads the others here, or nothing.
 function ppDefaultTo(items, names, lead) {
@@ -332,4 +307,4 @@ if (typeof heldAhead === 'function') heldAhead('.crew-name[data-crew="project"]'
   PP.ids[el.dataset.id] = g.id;
   if (g.said && typeof heldPut === 'function') heldPut(ppSaid(g.id), g.said);
 });
-if (typeof module !== 'undefined' && module.exports) module.exports = { ppRuns, ppRunHtml, ppReachable, projectPaint, ppSpot, ppMoved, ppOlder, ppCrew, ppCrewHtml, ppRead, ppLeave, ppCalm, PP, ppBox, ppSend, ppDraftKeep, ppJoined, ppDay, ppThreads, ppLast, ppFlowHtml, ppDefaultTo, ppNames, ppFirst, ppToWords, ppAbout, ppFullHtml, ppLead, ppDefaultTo, ppLater, ppDecide };
+if (typeof module !== 'undefined' && module.exports) module.exports = { ppReachable, projectPaint, ppSpot, ppMoved, ppOlder, ppCrew, ppCrewHtml, ppRead, ppLeave, ppCalm, PP, ppBox, ppSend, ppDraftKeep, ppJoined, ppDay, ppThreads, ppLast, ppFlowHtml, ppDefaultTo, ppNames, ppFirst, ppToWords, ppAbout, ppFullHtml, ppLead, ppDefaultTo, ppLater, ppDecide };

@@ -1798,7 +1798,7 @@ const POWER_TOOLS = [
   { label: 'Vault keys…', hint: 'Backups: the keys that open the vault, a recovery code, a second key', cat: 'Admin', run: () => switchSurface('backups') },
   { label: 'Backups…', hint: 'Last backup, where the copies are, the restore test', cat: 'Admin', run: () => switchSurface('backups') },
   { label: 'Look at an earlier state…', hint: 'Backups: open an earlier state of the database and bring one item back', cat: 'Admin', run: () => switchSurface('backups') },
-  { label: 'To decide…', hint: 'What needs you: filing suggestions, possible duplicates and open questions', cat: 'Admin', run: () => openNeeds() },
+  { label: 'To decide…', hint: 'What is for you: filing suggestions, possible duplicates and open questions', cat: 'Admin', run: () => openNeeds() },
   { label: 'At home…', hint: 'What waits on you: vault keys, a recovery code, the first offload, the restore test', cat: 'Admin', run: () => switchSurface('backups') },
 ];
 

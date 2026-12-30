@@ -53,7 +53,7 @@ def test_work_starts_with_what_someone_asked_and_keeps_apart_what_nobody_asked()
     assert got["keys"] == {"yours": ["n:session:s1", "n:thread:t2"], "working": ["w:w1"], "waiting": ["w:t1", "w:w2"], "finished": [], "off": []}
     assert "May I restart the box?" in got["first"] and "needs your input" not in got["first"]   # its own words, not the state
     assert "Nobody was asked this" not in got["first"] and "Nobody was asked this" in got["old"] and "nobody yet" in got["old"]   # it waits, and says nobody has it
-    assert 'aria-label="2 ask you" title="2 ask you">2<' in got["tabs"] and 'aria-label="9 unread" title="9 unread">9<' in got["tabs"]
+    assert 'aria-label="2 for you" title="2 for you">2<' in got["tabs"] and "9 unread" not in got["tabs"]   # Messages are not a tab: their number stands at the Messages button
     assert "finished" not in got["first"] and "maybe done" not in got["first"]                       # an empty part is not drawn
 
 
@@ -88,10 +88,10 @@ def test_mail_is_by_person_running_has_three_parts_and_history_reads_as_sentence
     assert got["mail"].count("data-side-person=") == 2 and got["mail"].index("From Bo") < got["mail"].index("Hello there") and 'aria-label="3 new"' in got["mail"]
     assert "Hello there" in got["ada"] and "Older words" in got["ada"] and "From Bo" not in got["ada"]
     # helpers and commands in one list: the running first, a heading for the finished, one row each, a press opens it in the middle
-    assert "Reviewer" in got["run"] and 'data-crew="helper" data-of="s1" data-id="h1"' in got["run"] and "<b>1</b> helpers and commands" in got["run"]
+    assert "Reviewer" in got["run"] and 'data-crew="helper" data-of="s1" data-id="h1"' in got["run"]
     assert "npm test" in got["run"] and 'data-crew="shell"' in got["run"] and "Clear finished" in got["run"] and 'data-side-clear="c1" data-side-of="s1"' in got["run"]
     assert got["run"].index("Reviewer") < got["run"].index("Finished") < got["run"].index("npm test")
-    assert ">Bo<" in got["off"] and "has not worked yet" in got["off"]
+    assert ">Bo<" not in got["off"] and "has not worked yet" not in got["off"]   # an agent that does not run has its row in the list, with Start there and nowhere else
     assert "3 changes saved, 1 decision" in got["all"] and "yard" not in got["all"]
     assert "The gate is painted and dry" in got["mine"] and "a4c8d9db" not in got["mine"] and "1 h 42" in got["mine"] and "of 30" not in got["foot"]
     assert "<i>Generation 29</i>" in got["mine"] and "<b>29</b>" not in got["mine"] and "<b>Now</b>" in got["mine"]   # when first, the number small at the end
@@ -254,7 +254,7 @@ def test_what_was_left_to_the_operator_only_because_nobody_was_named_waits_and_i
       const w=s.sideWork(D,ctx), ids=k=>w[k].map(r=>r.raw.id);
       return {yours:ids('yours'),waiting:ids('waiting'),nobody:w.waiting.map(r=>!!r.nobody),tab:s.sideTabsHtml(D,ctx)};""")
     assert got["yours"] == ["asked"] and got["waiting"] == ["left", "mine", "stale"] and got["nobody"] == [True, False, True]   # the program's one is in none
-    assert 'aria-label="1 asks you"' in got["tab"]                                                 # the number on the tab is what is asked of the operator
+    assert 'aria-label="1 for you"' in got["tab"]                                                 # the number on the tab is what is asked of the operator
 
 
 @needs_node

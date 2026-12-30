@@ -294,11 +294,11 @@ async def global_messages(page: Any) -> None:
 
 
 async def agent_messages(page: Any) -> None:
-    await page.evaluate("talkOpenProject('Ada', true)")
-    await _until(page, "document.querySelector('[data-side-tab=mail]')")
-    await page.locator("[data-side-tab=mail]").first.click()
-    await _until(page, "document.querySelector('.sd-msgs #mb .mb-row[data-id=\"d:ada|bo\"]')")
-    await page.locator(".sd-msgs #mb-list .mb-row[data-id='d:ada|bo']").click()
+    await page.evaluate("talkOpen('j1', false)")
+    await _until(page, "document.querySelector('[data-talk-view=messages]')")
+    await page.locator("[data-talk-view=messages]").first.click()
+    await _until(page, "document.querySelector('#mb .mb-row[data-id=\"d:ada|bo\"]')")
+    await page.locator("#mb-list .mb-row[data-id='d:ada|bo']").click()
     await _until(page, "document.querySelector('#mb-flow .mb-turn')")
     await page.wait_for_timeout(600)
 

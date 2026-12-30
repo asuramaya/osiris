@@ -6,7 +6,7 @@
 if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   var { homeText, homeAgo, homePost } = require('./home.js');
 }
-const DET_GROUPS = [['needs', 'Needs you'], ['work', 'Work'], ['mail', 'Mail'], ['running', 'Running'], ['happened', 'Happened'], ['lineage', 'Lineage']];
+const DET_GROUPS = [['needs', 'For you'], ['work', 'Work'], ['mail', 'Mail'], ['running', 'Running'], ['happened', 'Happened'], ['lineage', 'Lineage']];
 const DET_PILES = [['yours', 'For you', '●'], ['working', 'Going on', '▶'], ['waiting', 'Waiting', '…'], ['finished', 'Maybe done', '✓'], ['old', 'Waiting', '…']];
 // Where a piece of open work stands, in the four states the operator sees: for you, going on, waiting, maybe done. Work nobody has taken (no
 // owner, or only the operator by default and nobody asked) is ordinary work waiting for somebody: it stands under waiting with `nobody`

@@ -3249,9 +3249,10 @@ button.wake-word:hover, button.wake-word:focus-visible { color: var(--text); bac
 .sd *, .sd *::before { box-sizing: border-box; }
 .sd button { font: inherit; }
 /* The Status stands at the foot of the right side, at one height at every level, so the tabs above it never move. */
-.sd-status { flex: none; box-sizing: border-box; height: 92px; padding: 8px 20px; min-width: 0; overflow-y: auto; border-top: 1px solid var(--border); }
-.sd-status .hd-status { padding: 0; align-items: flex-start; font-size: 14px; }
-.sd-status .hd-status em { -webkit-line-clamp: 3; line-clamp: 3; }
+.sd-status { flex: none; box-sizing: border-box; height: 128px; padding: 8px 20px; min-width: 0; overflow-y: auto; border-top: 1px solid var(--border); }
+.sd-status .hd-status { padding: 0; align-items: flex-start; font-size: 14px; flex-wrap: wrap; row-gap: 2px; }
+/* the state is said on the first line, what it does on its own line over the full width, four lines at most before a press opens it whole */
+.sd-status .hd-status em { flex: 1 1 100%; order: 3; }
 .sd-status .hd-status[aria-expanded="true"] em { max-height: none; overflow: visible; }
 .sd-status .hd-said { cursor: default; }
 .sd-slash { opacity: .45; }
@@ -3850,3 +3851,10 @@ details > summary:focus-visible { outline: 2px solid var(--border-focus); outlin
   .talk-tools .chat-pick { position: static; }
   .talk-tools .chat-menu { left: 8px; right: 8px; width: auto; max-width: none; }
 }
+
+.sd-cap { margin: 6px 0 2px; padding: 0 8px; font-size: 12px; line-height: 1.4; color: var(--muted); }
+/* the agent's two views stand in the head without making it taller than at the other levels */
+.gm-seg.hd-view { padding: 2px; }
+.gm-seg.hd-view button { min-height: 28px; padding: 2px 14px; }
+@media (pointer: coarse) { .gm-seg.hd-view { padding: 0; } .gm-seg.hd-view button { min-height: 40px; } }
+@media (max-width: 720px) { .gm-seg.hd-view { display: none; } }

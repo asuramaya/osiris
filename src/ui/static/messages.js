@@ -14,10 +14,12 @@ const MSGB_QUIET_DAYS = 14, MSGB_RIGHT = 'osiris.messages.right', MSGB_SHORT = 2
 function msgsEsc(s) { return typeof homeText === 'function' ? homeText(s) : String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'); }
 // the page of one project shows the same view with only its talks; Global shows all
 function msgsProjectOn() { return typeof TALK !== 'undefined' && !!TALK.project && TALK.project !== '*' && !(typeof CREW !== 'undefined' && CREW.who) && typeof tbView === 'function' && !(typeof tbSystem === 'function' && tbSystem()) && tbView() === 'messages'; }
-function msgsOn() { return (MSGB.on && typeof TALK !== 'undefined' && TALK.project === '*') || msgsProjectOn(); }
-// one agent's page has it as its Messages tab, in place of the list there (side.js), with its own writing box under the chat
-function msgsInTab() { return typeof TALK !== 'undefined' && !!TALK.project && TALK.project !== '*' && typeof CREW !== 'undefined' && !!CREW.who; }
-function msgsScope() { return MSGB.inTab && msgsInTab() ? 'a:' + TALK.project : msgsProjectOn() ? 'p:' + TALK.project : ''; }
+// one agent's conversation has it as its second view, Messages beside Conversation (conversation.js, talkView)
+function msgsAgentOn() { return typeof TALK !== 'undefined' && !TALK.project && !!TALK.job && !TALK.sub && TALK.view === 'messages' && !!(TALK.about && TALK.about.name); }
+function msgsOn() { return (MSGB.on && typeof TALK !== 'undefined' && TALK.project === '*') || msgsProjectOn() || msgsAgentOn(); }
+// no tab at the right any more: the talks of an agent stand in the middle
+function msgsInTab() { return false; }
+function msgsScope() { return msgsAgentOn() ? 'a:' + TALK.about.name : msgsProjectOn() ? 'p:' + TALK.project : ''; }
 function msgsNow() { return typeof netNow === 'function' ? netNow() : Date.now(); }
 async function msgsLoadTalks() {
   try { var got = await netJson('/talks?limit=300' + (MSGB.notes ? '&notices=true' : '') + (MSGB.scope ? '&' + (MSGB.scope.charAt(0) === 'a' ? 'agent=' : 'project=') + encodeURIComponent(MSGB.scope.slice(2)) : '')); MSGB.talks = (got && got.items) || []; try { MSGB.unread = (await netJson('/messages')).waiting;   // the one number of the bar, the tab and this button
@@ -293,4 +295,4 @@ if (typeof document !== 'undefined') {
   document.addEventListener('keydown', function(e) { if (e.target.id === 'mb-say' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); msgsSend(); } });
   document.addEventListener('scroll', function(e) { if (e.target && e.target.id === 'mb-flow' && e.target.scrollTop < 120) msgsOlder(); }, true);
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { MSGB, msgsInTab, msgsMountIn, msgsScope, msgsGuard, msgsPreload, msgsUnread, msgsOnce, msgsSystems, msgsSplit, msgsKeep, msgsQuiet, msgsMerge, msgsFlowHtml, msgsListHtml, msgsMainHtml, msgsBoxHtml, msgsWho, msgsProjects, msgsName, msgsShort };
+if (typeof module !== 'undefined' && module.exports) module.exports = { MSGB, msgsAgentOn, msgsInTab, msgsMountIn, msgsScope, msgsGuard, msgsPreload, msgsUnread, msgsOnce, msgsSystems, msgsSplit, msgsKeep, msgsQuiet, msgsMerge, msgsFlowHtml, msgsListHtml, msgsMainHtml, msgsBoxHtml, msgsWho, msgsProjects, msgsName, msgsShort };

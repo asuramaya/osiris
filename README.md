@@ -115,8 +115,8 @@ terminal closed:
   **story** of that thing: what was asked, what was answered, what changed, what the same agent did before and
   after, and the conversation at that moment. Names of decisions, work items, commits and messages in a
   conversation are links to their stories. The table tells you what is new since you last looked and filters by words.
-- **Beside a conversation**: five tabs, the same at every level: files (with an editor and their changes),
-  open work, messages, what is running, and what happened. Long lists are read in as you scroll.
+- **Beside a conversation**: four tabs, the same at every level: files (with an editor and their changes),
+  open work, what is running, and what happened. Messages stand in the middle. Long lists are read in as you scroll.
 - **Map**: the decisions, promises and files as a picture you can walk through; Global and every project
   have a map of their own. Backups and Settings open over either page.
 

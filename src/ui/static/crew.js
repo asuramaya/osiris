@@ -249,7 +249,7 @@ function crewTreeHtml(sessions, seats, ui, at) {
     // Global's own line: its name, then the three quiet buttons, then its number
     '<div class="crew-ghead"><button type="button" class="crew-name crew-everywhere" data-crew="project" data-id="*"' + (at.project === '*' ? ' aria-current="true"' : '') + '><span>Global</span></button>' +
     '<span class="crew-tools">' + bar.tools + '</span>' +
-    (ui.needs && ui.needs.count ? '<button type="button" class="crew-unread crew-gcount" data-crew="project" data-id="*" title="What needs you, in every project" aria-label="' + ui.needs.count + ' need you, in every project">' + ui.needs.count + '</button>' : '') + '</div>' +
+    (ui.needs && ui.needs.count ? '<button type="button" class="crew-unread crew-gcount" data-crew="project" data-id="*" title="What is for you, in every project" aria-label="' + ui.needs.count + ' for you, in every project">' + ui.needs.count + '</button>' : '') + '</div>' +
     bar.chips + '<p class="crew-say" role="status" aria-live="polite">' + homeText(LIST.say) + '</p>' +
     (heads.map(function(h) { return h.solo ? one(h.solo) : system(h.f); }).join('') || (typeof firstdayOn === 'function' && firstdayOn() ? firstdayListHtml() : '') || '<p class="home-quiet">' + (LIST.view.states.length || LIST.view.roles.length ? 'No agent fits the filter.' : (typeof firstdayOn === 'function' && firstdayOn() ? '' : 'No agent is running.')) + '</p>');
 }

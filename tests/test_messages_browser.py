@@ -13,7 +13,7 @@ from urllib.parse import unquote
 
 import pytest
 
-from tests.test_navigation_ui import _console, _until, chromium_available  # noqa: F401
+from tests.test_navigation_ui import _ada, _console, _until, chromium_available  # noqa: F401
 from tests.test_navigation_ui import _run as _go
 
 _STATIC = Path(__file__).parent.parent / "src" / "ui" / "static"
@@ -188,7 +188,7 @@ def test_a_projects_page_has_the_same_view_with_only_its_talks_and_gives_the_sid
     assert any("/talks?" in u and "project=alpha" in u for u in got["asked"]), got["asked"]
 
 
-def test_an_agents_page_has_the_browser_as_its_messages_tab_with_its_own_box_and_only_that_agents_talks(chromium_available: bool) -> None:  # noqa: F811
+def test_an_agents_conversation_has_the_browser_as_its_second_view_with_its_own_box_and_only_that_agents_talks(chromium_available: bool) -> None:  # noqa: F811
     async def go() -> dict[str, Any]:
         from playwright.async_api import async_playwright
         at = "2026-12-23T10:00:00+00:00"
@@ -199,24 +199,24 @@ def test_an_agents_page_has_the_browser_as_its_messages_tab_with_its_own_box_and
         async with async_playwright() as p:
             browser, page, errors = await _page(p, talks, turns, calls)
             page.on("request", lambda r: asked.append(r.url) if "/talks" in r.url else None)
-            await page.evaluate("talkOpenProject('Ada', true)")
-            await _until(page, "document.querySelector('[data-side-tab=mail]')")
-            await page.locator("[data-side-tab=mail]").first.click()
-            await _until(page, "document.querySelector('.sd-msgs #mb .mb-row[data-id=\"d:ada|bo\"]')")
-            await page.locator(".sd-msgs #mb-list .mb-row[data-id='d:ada|bo']").click()
-            await _until(page, "document.querySelector('#mb-box #mb-say') && document.querySelector('#mb-flow .mb-turn')")
-            plain = await page.evaluate("document.querySelectorAll('.sd-body').length && getComputedStyle(document.querySelector('.sd-body')).display")
+            await _ada(page)
+            tabs = await page.evaluate("[...document.querySelectorAll('#det-host .sd-tab')].map(e => e.textContent.replace(/\\d+$/, ''))")
+            await page.locator("[data-talk-view=messages]").first.click()
+            await _until(page, "document.querySelector('#mb .mb-row[data-id=\"d:ada|bo\"]')")
+            await page.locator("#mb-list .mb-row[data-id='d:ada|bo']").click()
+            await _until(page, "document.querySelector('#talk-box #mb-say') && document.querySelector('#mb-flow .mb-turn')")
+            chat_gone = await page.evaluate("!document.getElementById('talk-text')")
             await page.fill("#mb-say", "On my way")
             await page.keyboard.press("Enter")
             await page.wait_for_timeout(500)
-            await page.locator("[data-side-tab=work]").first.click()
-            await page.wait_for_timeout(400)
-            left = await page.evaluate("document.querySelector('.sd').dataset.view !== 'messages' && getComputedStyle(document.querySelector('.sd-msgs')).display === 'none' && getComputedStyle(document.querySelector('.sd-body')).display !== 'none'")
+            await page.locator("[data-talk-view=chat]").first.click()
+            await _until(page, "document.getElementById('talk-text') && !document.getElementById('mb')")
             await browser.close()
-            return {"plain": plain, "left": left, "asked": asked, "calls": calls, "errors": errors}
+            return {"tabs": tabs, "chat_gone": chat_gone, "asked": asked, "calls": calls, "errors": errors}
     got = _go(go())
     assert not got["errors"], got["errors"]
-    assert got["plain"] == "none" and got["left"] is True                       # the tab shows the browser and not its old list; another tab takes the place back
+    assert got["tabs"] == ["Files", "Work", "Running", "History"]               # Messages are not a tab at the right
+    assert got["chat_gone"] is True                                           # the browser takes the middle, with its own box in place of the chat's
     assert any("agent=Ada" in u for u in got["asked"]), got["asked"]
     assert any(m == "POST" and path == "/talks/d%3Aada%7Cbo/write" and body and body.get("text") == "On my way" for m, path, body in got["calls"]), got["calls"]
 

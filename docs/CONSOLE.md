@@ -163,10 +163,10 @@ Press Global, or a project's name, in the path. A browser that has stored nothin
   asked, newest first. Press one and the box at the foot says who you are answering. With nothing
   waiting the part is not drawn. Under it stands the [table](#the-table) of all things. A switch,
   **Table | Map**, shows the same things as one picture: the [Map](#map).
-- **A project** has a switch of three: **Conversation | Table | Map**. The conversation is the
-  project's own: what needs you stands in it as messages and you answer in the box at the foot, or press
+- **A project** has a switch of four: **With you | Table | Map | Messages**. **With you** is what is said to you or
+  by you in the project: what is for you stands in it as messages and you answer in the box at the foot, or press
   **You decide** (the choice goes back to the agent) or **Later** (this evening, tomorrow, next week, or when it
-  changes); with nothing waiting it shows the newest messages. The box writes to the one you wrote to last, else to the
+  changes). What the agents say to each other is not here: it stands under **Messages**, the one home of the talks. The box writes to the one you wrote to last, else to the
   project's lead when it has one, else to everyone. The table is every thing of the project. The map is the project
   from the inside: its agents, and around each what it made, the newest nearest. What you chose is kept for each
   project in this browser.
@@ -273,8 +273,9 @@ holds a key or a password is not shown; the hit says so and still opens the plac
 
 ## Messages
 
-Messages are the talks between you, agents and projects, in one place. It is a third view on Global
-beside Table and Map, a fourth on a project's page, and the Messages tab of an agent's page.
+Messages are the talks between you, agents and projects, in one place: the middle of the page. It is a third view
+on Global beside Table and Map, a fourth on a project's page, and the second view of an agent's conversation,
+**Conversation | Messages**. There is no Messages tab at the right.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/global-messages-dark.png">
@@ -296,7 +297,7 @@ beside Table and Map, a fourth on a project's page, and the Messages tab of an a
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/agent-messages-dark.png">
-  <img src="images/agent-messages-light.png" alt="The Messages tab of one agent's page: its talks at the left and the chosen talk at the right, with a box under it">
+  <img src="images/agent-messages-light.png" alt="The Messages of one agent: its talks at the left and the chosen talk at the right, with a box under it">
 </picture>
 
 Words you send wait when they cannot go out: when the console is away or starting again, when the agent is
@@ -308,15 +309,14 @@ are kept if the page is reloaded. Pictures and documents sent with words wait th
 
 ## The right side
 
-Five tabs, the same ones in the same order at three levels (Global, a project, an agent). The tab
+Four tabs, the same ones in the same order at three levels (Global, a project, an agent). The tab
 stays when you change level, and nothing on the right side moves when you do.
 
 | Tab | Holds |
 |-----|-------|
 | Files | the folder and its changes; for a project its worktrees, for Global each project as a line that opens onto its folders |
 | Work | for you, going on, waiting, maybe done, put off |
-| Messages | open, for you, older, finished, automatic |
-| Running | helpers and commands, each with its time; a finished one has a cross, Clear finished puts them all away, and Undo brings them back |
+| Running | helpers and commands, each with its time (one command stands above the box with its name, several are one line that opens this list); a finished one has a cross, Clear finished puts them all away, and Undo brings them back |
 | History | what happened, newest first, as one timeline |
 
 A long list is read in as you scroll: there are no pages and no "more" buttons, and the place you were at

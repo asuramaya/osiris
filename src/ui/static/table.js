@@ -163,12 +163,12 @@ function tbProjectTable() { var v = tbView(); return (v === 'map' ? tbBefore() :
 // The one switch of a project's page, in the same bar as Global's Table | Map (gmBar in globalmap.js), so it stays in sight while the page is scrolled
 function tbSwitch(now) {
   var b = function(v, words) { return '<button type="button" data-tb="view" data-v="' + v + '" aria-pressed="' + (now === v) + '">' + words + '</button>'; };
-  return '<div class="gm-seg tb-switch" role="group" aria-label="How this project is shown">' + b('chat', 'Conversation') + b('table', 'Table') + b('map', 'Map') + b('messages', 'Messages') + '</div>';
+  return '<div class="gm-seg tb-switch" role="group" aria-label="How this project is shown">' + b('chat', 'With you') + b('table', 'Table') + b('map', 'Map') + b('messages', 'Messages') + '</div>';
 }
 // On a phone there is no bar and no map: one word in the head leads to the other of the two, and takes no height from the page.
 function tbPhoneSwitch() {
   if (tbSystem()) return '';
-  var to = tbProjectTable() ? ['chat', 'Conversation'] : ['table', 'Table'];
+  var to = tbProjectTable() ? ['chat', 'With you'] : ['table', 'Table'];
   return '<span class="tb-switch tb-phone"><button type="button" data-tb="view" data-v="' + to[0] + '">' + to[1] + '</button></span>';
 }
 function tbSetView(v) {

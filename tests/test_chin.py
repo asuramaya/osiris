@@ -53,14 +53,14 @@ def model(data: dict[str, Any], avail: float, prefs: Any = None, touch: int = 0)
 def test_the_words_for_each_item() -> None:
     forms = model(GOOD, 2000)["forms"]
     assert forms["agents"]["words"] == "6 working, 5 idle" and forms["agents"]["icons"] == "6"
-    assert forms["needs"]["words"] == "5 need you" and forms["unread"]["words"] == "3 unread"
+    assert forms["needs"]["words"] == "5 for you" and forms["unread"]["words"] == "3 unread"
     assert forms["plan"]["words"] == "Plan 5h 52%, 7d 56%" and forms["plan"]["short"] == "Plan 56%"
     assert forms["backup"]["words"] == "Backup 2 hours ago" and forms["backup"]["icons"] == "2h"
-    assert "5 things need you." == forms["needs"]["say"]
+    assert "5 things are for you." == forms["needs"]["say"]
     one = model({**GOOD, "needs_you": 1, "working": 1, "unread": 1}, 2000)["forms"]
-    assert one["needs"]["words"] == "1 needs you" and one["unread"]["say"] == "1 message is unread."
+    assert one["needs"]["words"] == "1 for you" and one["unread"]["say"] == "1 message is unread."
     none = model({**GOOD, "needs_you": 0}, 2000)["forms"]["needs"]
-    assert none["words"] == "Nothing needs you" and none["icons"] == "0"
+    assert none["words"] == "Nothing for you" and none["icons"] == "0"
 
 
 def test_words_shrink_first_then_the_least_important_items_go_to_the_sheet() -> None:
@@ -147,7 +147,7 @@ def test_every_button_has_a_full_label_and_no_item_relies_on_colour() -> None:
     assert html.count("<button") == 7                      # six items and More
     assert html.count("aria-label=") == 7
     assert 'aria-label="6 agents are working and 5 are idle. Open Agents."' in html
-    assert 'aria-label="5 things need you. Open what needs you."' in html
+    assert 'aria-label="5 things are for you. Open what is for you."' in html
     assert 'aria-label="3 messages are unread. Open Mail."' in html
     assert 'aria-label="The last good backup was 2 hours ago. Open Backups."' in html
     assert 'aria-label="Settings. Open Settings."' in html
@@ -175,11 +175,11 @@ def test_the_sheet_says_everything_in_full_words_with_the_reset_times() -> None:
                d=GOOD)
     assert '<span class="pct amber">52%</span>' in sheet      # coloured by the one scale
     sheet = re.sub(r"</?span[^>]*>", "", sheet)
-    for words in ("6 agents are working and 5 are idle.", "5 things need you.",
+    for words in ("6 agents are working and 5 are idle.", "5 things are for you.",
                   "3 messages are unread.", "The last good backup was 2 hours ago.",
                   "5 hours: 52% used, resets", "7 days: 56% used, resets", "(in 2 hours)"):
         assert words in sheet, words
-    assert "Open Agents" in sheet and "Open what needs you" in sheet and "Open Mail" in sheet
+    assert "Open Agents" in sheet and "Open what is for you" in sheet and "Open Mail" in sheet
     assert "Open Backups" in sheet and "Open Settings" in sheet
     stand_in = js("c.chinSheetHtml(c.chinModel(d,null,300,meas,Date.now(),0),Date.now(),true,'')",
                   d={**GOOD, "plan": {"five_hour": 52, "seven_day": 56}})
@@ -191,7 +191,7 @@ def test_the_sheet_lets_the_keyboard_choose_items_order_and_size() -> None:
                data=GOOD)
     assert sheet.count("data-chin-on=") == 6 and sheet.count("type=\"checkbox\"") == 6
     assert sheet.count("data-chin-move=") == 12            # an Up and a Down for each
-    assert 'aria-label="Move What needs you up"' in sheet
+    assert 'aria-label="Move What is for you up"' in sheet
     assert ('data-chin-move="agents:up" aria-label="Move Agents working and idle up" disabled'
             in sheet)
     assert 'data-chin-move="settings:down" aria-label="Move Settings down" disabled' in sheet
