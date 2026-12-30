@@ -12,9 +12,9 @@ import os
 import sys
 
 import uvicorn
+from src.config.dev_env import apply_dev_fallback
 
-os.environ.setdefault("DATABASE_URL", "postgresql://osiris:osiris@127.0.0.1:5601/osiris")
-os.environ.setdefault("REDIS_URL", "redis://127.0.0.1:6396/0")
+apply_dev_fallback()        # the exported address, else this computer's own install file
 
 
 def main() -> int:

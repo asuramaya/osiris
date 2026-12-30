@@ -18,14 +18,13 @@ import argparse
 import asyncio
 import itertools
 import json
-import os
 import sys
 import textwrap
 from pathlib import Path
 from typing import Any
 
 from src.actions.core import Actions
-from src.config.dev_env import DEV_DATABASE_URL, refuse_silent_live_db
+from src.config.dev_env import refuse_silent_live_db, resolve_database_url
 from src.db.pool import create_pool
 from src.orchestrator.replaced_by_settle import mark, plan, read_pairs, unmark
 
@@ -41,7 +40,7 @@ async def _run(args: argparse.Namespace, pairs: list[dict[str, Any]]) -> int:
     if refusal := refuse_silent_live_db("mark_replaced_by_settle"):
         print(refusal, file=sys.stderr)
         return 1
-    dsn = os.environ.get("DATABASE_URL") or DEV_DATABASE_URL
+    dsn = resolve_database_url()
     if not args.apply:
         dsn += ("&" if "?" in dsn else "?") + "default_transaction_read_only=on"
     pool = await create_pool(dsn, min_size=1, max_size=2,

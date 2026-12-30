@@ -33,10 +33,10 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import os
 from pathlib import Path
 
 import asyncpg
+from src.config.dev_env import resolve_database_url
 from src.orchestrator.forks import _find, resolve_parent, sid_of
 
 
@@ -153,7 +153,7 @@ async def main() -> None:
     args = ap.parse_args()
     root = Path.home() / ".claude/projects"
     pool = await asyncpg.create_pool(
-        os.environ["DATABASE_URL"],
+        resolve_database_url(),
         server_settings={"application_name": "osiris-script:fold-twins"})
     assert pool is not None
     found = await survey(pool, root)

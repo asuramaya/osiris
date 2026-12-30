@@ -22,7 +22,9 @@ _PLACEHOLDER = re.compile(r"dead|beef|cafe|abcd|1234|0000|ffff", re.I)   # ids t
 
 async def _read() -> list[str]:
     import asyncpg
+    from src.config.dev_env import prefer_install_env
 
+    prefer_install_env()    # an old exported address has the password from before
     dsn = os.environ.get("DATABASE_URL")
     if not dsn:
         raise SystemExit("Say which database to read: DATABASE_URL=<its address> (read only).")
