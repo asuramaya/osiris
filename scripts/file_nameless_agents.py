@@ -40,9 +40,9 @@ async def _run(args: argparse.Namespace) -> int:
                 return 0
             print("taken back:", await undo(Actions(pool), args.label))
             return 0
-        n = await link_helpers_to_their_agents(Actions(pool), dry_run=not args.apply)
-        print(f"{n} helper(s) {'were' if args.apply else 'would be'} linked to the agent whose "
-              "session they ran in; they then belong where it does")
+        n = await link_helpers_to_their_agents(Actions(pool), dry_run=True)
+        print(f"{n} helper(s) to be linked to the agent whose session they ran in; they then "
+              "belong where it does")
         rows = await plan(pool, keep=set(args.keep))
         print(f"{len(rows)} agent(s) in no project")
         groups = defaultdict(list)

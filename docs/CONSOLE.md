@@ -319,7 +319,7 @@ stays when you change level, and nothing on the right side moves when you do.
 |-----|-------|
 | Files | the folder and its changes; for a project its worktrees, for Global each project as a line that opens onto its folders |
 | Work | for you, going on, waiting, maybe done, put off |
-| Running | helpers and commands, each with its time (one command stands above the box with its name, several are one line that opens this list); a finished one has a cross, Clear finished puts them all away, and Undo brings them back |
+| Running | helpers and commands, each with its time (one command stands above the box with its name, several are one line that opens this list); a finished one has a cross, Clear finished puts them all away, and Undo brings them back. A program that still runs though the session that started it is over stands under **Left over from sessions that are over**, with **End**, which asks first |
 | History | what happened, newest first, as one timeline |
 
 A long list is read in as you scroll: there are no pages and no "more" buttons, and the place you were at

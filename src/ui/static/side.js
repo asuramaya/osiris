@@ -55,7 +55,6 @@ function sideWork(st, ctx) {
   if (st.scope && st.scope.kind !== 'global') out.off = out.off.filter(function(r) { return st.scope.kind === 'project' ? r.project === st.scope.id : false; });
   return out;
 }
-function sideConvos() { return typeof CONVOS !== 'undefined' && CONVOS.on === true; }
 function sideConvoPart(st) { var own = SIDE.part.mail, by = convosBy(st.scope); return by[own] && (by[own].length || own === 'open') ? own : 'open'; }
 // ── What each tab holds ─────────────────────────────────────────────────────
 function sideRows(st, ctx, filter) { return detRowsFor(Object.assign({}, st, { filter: filter, filed: false }), ctx); }
@@ -93,7 +92,7 @@ function sideRunning(st, ctx) {
   var live = sideNest(all.filter(function(r) { return r.running; }));
   var done = sideNest(all.filter(function(r) { return !r.running && !sideClearedHas(r.raw.job, r.raw.id) && !(r.raw.ended && now - r.raw.ended * 1000 > SIDE_FINISHED_MS); }));
   var undo = (SIDE.undo || []).length, head = done.length || undo ? [{ key: 'h:finished', kind: 'heading', title: 'Finished', count: done.length, cleared: undo }] : [];
-  var out = { on: live.concat(head, done), runN: live.filter(function(r) { return !(typeof inplaceStale === 'function' && inplaceStale(r.raw)); }).length, done: done, start: [] };
+  var out = { on: live.concat(typeof leftRows === 'function' ? leftRows(sc) : [], head, done), runN: live.filter(function(r) { return !(typeof inplaceStale === 'function' && inplaceStale(r.raw)); }).length, done: done, start: [] };
   return out;
 }
 // Mail by the people written with: one entry for one person (or one group of them), the newest first.
@@ -315,6 +314,7 @@ function sideEntryHtml(r, st, now) {
     return '<li class="sd-it sd-prog"><details><summary>' + homeText(when + ': programs wrote ' + sideCount(r.items.length, 'thing')) + '</summary><ul>' + r.items.map(function(t) { return '<li>' + homeText(t) + '</li>'; }).join('') + '</ul></details></li>';
   }
   if (r.kind === 'group') return '<li class="sd-grp"><button type="button" data-side-open="' + homeText(r.key) + '" aria-expanded="' + r.open + '"><span class="sd-gn">' + homeText(r.title) + '</span><b>' + r.count + '</b></button></li>';
+  if (r.kind === 'left') return leftHtml(r, now);
   if (r.kind === 'heading') return '<li class="sd-sub"><span>' + (r.cleared ? r.cleared + ' cleared' : homeText(r.title) + ' <b>' + r.count + '</b>') + '</span>' + (r.cleared ? '<button type="button" class="sd-act" data-side-undo>Undo</button>' : '') + (r.count ? '<button type="button" class="sd-act" data-side-clear-all>Clear finished</button>' : '') + '</li>';
   if (r.kind === 'command' && typeof inplaceCmdHtml === 'function') return inplaceCmdHtml(Object.assign({ command: r.command }, raw, { name: r.title }), raw.job, { tag: 'li', where: sideWhere(st, r.who, r.project).join(' \u00B7 '), go: (st.scope || {}).kind === 'agent' ? '' : r.who });   // opens in place, here and above the agent's message box
   if (r.kind === 'helper' || r.kind === 'command') {   // one row: state, name, how long, the model small; a press opens it in the middle, a finished one has a cross
@@ -447,6 +447,7 @@ function sidePaint(host, force) {
   var ctx = detCtx(), now = typeof netNow === 'function' ? netNow() : Date.now(), tab = sideTab(DET), body = host.querySelector('.sd-body'), was = document.activeElement;
   var place = [tab, (DET.scope || {}).kind, (DET.scope || {}).id, SIDE.part[tab] || '', SIDE.person || ''].join('|');
   if (place !== SIDE.at) { SIDE.at = place; SIDE.limit = SIDE_STEP; }
+  if (tab === 'running' && typeof leftSoon === 'function') leftSoon();
   sidePut(host, '.sd-status', sideStatusHtml(DET)); sidePut(host, '.sd-tabs', sideTabsHtml(DET, ctx));
   var files = tab === 'files', letter = tab === 'mail' && typeof OsirisMail !== 'undefined' && (/^m:\d+$/.test(DET.sel || '') || OsirisMail.state.writing);
   var msgs = tab === 'mail' && typeof msgsInTab === 'function' && msgsInTab() && typeof msgsMountIn === 'function';   // an agent's page: its Messages are the browser

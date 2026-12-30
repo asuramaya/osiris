@@ -126,6 +126,11 @@ async def save_mount(
     this column first and refuse to grant a pulse a row never earned: this is the one column
     that says whether they may.
     """
+    from src.actions.core import Actions
+
+    # a session that mounts or is taken up again is in the lists again
+    bound: Any = None if hasattr(pool, "acquire") else pool
+    await Actions(pool, conn=bound).come_back(agent_id)
     return await pool.fetchval(  # type: ignore[no-any-return]
         "WITH old AS (SELECT last_seen FROM agent_mounts WHERE job_dir=$1) "
         "INSERT INTO agent_mounts (job_dir, agent_id, project, cwd, model, session_key, "

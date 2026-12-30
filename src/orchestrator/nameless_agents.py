@@ -10,9 +10,9 @@ object, and some name no project. `plan` says for each one what is certain and w
   seat, owns no thread, made nothing. It gets the status `retired`, which every list leaves out.
 - `keep`: anything else, with the reason, for a person to look at.
 
-`carry_out` does it under a label and `undo` takes that back: a passer-by is active again and a
-placement is ended. An ended placement still says where the agent last worked (filing.py), so an
-agent that was placed stays with that project in the counts."""
+`carry_out` does it under a label, after it has linked the helpers to the agents whose sessions they
+ran in, and `undo` takes all of it back. A passer-by whose session comes back is active again by
+itself (Actions.come_back)."""
 from __future__ import annotations
 
 import contextlib
@@ -29,14 +29,15 @@ from typing import Any
 
 import asyncpg
 
-from src.actions.core import Actions
+from src.actions.core import PASSERS_BY, Actions
 from src.ingest.harness.claude_jsonl import decode_claude_project_name
 from src.orchestrator.agents import _generation
 from src.orchestrator.automatic import is_program
 from src.orchestrator.capture import derive_or_abstain
 from src.orchestrator.filing import projects_of
+from src.orchestrator.lineage import link_helpers_to_their_agents
 
-ACTOR = "hygiene:nameless-agents"
+ACTOR = PASSERS_BY
 QUIET_FOR = 86400.0         # seconds: whoever was here since yesterday is left alone
 
 # Anything an agent did that is not a word about itself. $1: canonicals, $2: their object ids.
@@ -158,11 +159,19 @@ async def plan(
 
 async def carry_out(actions: Actions, rows: list[dict[str, Any]], label: str) -> dict[str, int]:
     """Do what the plan says, under a label. Nothing is deleted and nothing guessed."""
-    actor, done = f"{ACTOR}:{label}", {"place": 0, "pass": 0}
+    actor = f"{ACTOR}:{label}"
+    done = {"helpers": await link_helpers_to_their_agents(actions, source=actor),
+            "place": 0, "pass": 0}
     for r in rows:
         if r["verdict"] == "place":
             got = await derive_or_abstain(actions, r["id"], "works_in", [r["to"]], actor)
-            done["place"] += bool(got["minted"])
+            if not got["minted"] and not await actions.pool.fetchval(
+                    "SELECT 1 FROM links WHERE from_id = $1 AND to_id = $2 AND type = 'works_in' "
+                    "AND (valid_until IS NULL OR valid_until > now())", r["id"], r["to"]):
+                # it was placed once and that was taken back
+                await actions.create_link(r["id"], r["to"], "works_in", actor, datetime.now(UTC),
+                                          0.6, evidence_class="direct_observation")
+            done["place"] += 1
         elif r["verdict"] == "pass":
             await actions.set_status(
                 r["id"], "retired", f"{r['why']} and is in no project: out of the lists", actor)
@@ -183,9 +192,11 @@ async def undo(actions: Actions, label: str) -> dict[str, int]:
     for r in back:
         await actions.set_status(r["id"], r["was"] or "active", f"{label} was taken back", actor)
     links = await pool.fetch(
-        "SELECT from_id, to_id FROM links WHERE source_id = $1 AND type = 'works_in' "
+        "SELECT from_id, to_id, type FROM links WHERE source_id = $1 "
+        "AND type IN ('works_in', 'spawned_by') "
         "AND (valid_until IS NULL OR valid_until > now())", actor)
     for x in links:
-        await actions.invalidate_link(x["from_id"], x["to_id"], "works_in", actor,
+        await actions.invalidate_link(x["from_id"], x["to_id"], x["type"], actor,
                                       datetime.now(UTC), reason=f"{label} was taken back")
-    return {"pass": len(back), "place": len(links)}
+    helpers = sum(x["type"] == "spawned_by" for x in links)
+    return {"helpers": helpers, "place": len(links) - helpers, "pass": len(back)}

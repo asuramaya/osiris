@@ -69,6 +69,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
@@ -214,6 +215,22 @@ def is_spare(cmdline: bytes) -> bool:
     told by its command line, never by its folder or executable, which look like a real body's;
     so it is never the occupant of anything."""
     return b"bg-spare" in cmdline
+
+
+def started_by(environ: bytes) -> tuple[str, int] | None:
+    """Whose program this is: the session and the process id of the agent that started it, which the
+    program writes into the environment of everything it starts. None when that is not stated in
+    full. Only these three names are looked at: a key for its messages stands beside them."""
+    said: dict[bytes, str] = {}
+    for part in environ.split(b"\0"):
+        name, _, value = part.partition(b"=")
+        if name in (b"AI_AGENT", b"CLAUDE_CODE_SESSION_ID", b"CLAUDE_PID"):
+            said[name] = value.decode("utf8", "replace")
+    session, pid = said.get(b"CLAUDE_CODE_SESSION_ID", ""), said.get(b"CLAUDE_PID", "")
+    if (not said.get(b"AI_AGENT", "").startswith("claude-code") or not pid.isdigit()
+            or not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", session)):
+        return None
+    return session, int(pid)
 
 
 def jobs_root() -> Path:

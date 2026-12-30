@@ -37,6 +37,10 @@ class ActionError(Exception):
     """Raised when an action would violate an invariant."""
 
 
+# who takes agents that did nothing out of the lists (orchestrator/nameless_agents.py)
+PASSERS_BY = "hygiene:nameless-agents"
+
+
 class Actions:
     def __init__(self, pool: asyncpg.Pool, conn: asyncpg.Connection | None = None) -> None:
         # When bound (via atomic()), every write JOINS this one connection's transaction so a
@@ -185,6 +189,21 @@ class Actions:
 
     # --- 1. create_or_find_object ----------------------------------------
 
+    async def come_back(self, agent: str) -> bool:
+        """An agent that was taken out of the lists because it had done nothing, and is here now
+        after all: active again, with an event. Only what that repair retired (its actor is
+        PASSERS_BY and a label); one that was retired for any other reason stays so."""
+        async with self._read() as conn:
+            gone = await conn.fetchval(
+                "SELECT o.id FROM objects o WHERE o.type='Agent' AND o.canonical=$1 "
+                "AND o.status='retired' AND (SELECT e.actor FROM object_events e "
+                "  WHERE e.object_id=o.id AND e.event_type='status_change' "
+                "  ORDER BY e.id DESC LIMIT 1) LIKE $2", agent, PASSERS_BY + ":%")
+        if gone is None:
+            return False
+        await self.set_status(gone, "active", "it came back", agent)
+        return True
+
     async def create_or_find_object(
         self,
         type_: str,
@@ -195,6 +214,8 @@ class Actions:
     ) -> uuid.UUID:
         """Deterministic find-or-create on (type, canonical). Emits object_created
         only on genuine creation. Adds case membership (idempotent) when scoped."""
+        if actor.startswith("agent:"):      # whoever writes is here
+            await self.come_back(actor)
         async with self._tx() as conn:
             # validate against the catalog USING THIS TRANSACTION'S OWN CONNECTION, never
             # a fresh self.pool.acquire() — inside atomic(), self._conn is already one of

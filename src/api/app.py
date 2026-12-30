@@ -333,6 +333,8 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         return await app.state.warm.cached(  # type: ignore[no-any-return]
             "claude-agents", roster_strict, ttl=ttl)
 
+    app.state.listed = _listed
+
     async def _listed_lately() -> list[dict[str, Any]]:
         """The same list for a page's side parts: while a console is open Home asks for it every
         few seconds, so they read Home's and start no program of their own."""
@@ -3585,6 +3587,8 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             names = app.state.message_names = messages.Names()
         return names
 
+    app.state.names = _names
+
     @app.get("/messages/people", response_model=None)
     async def messages_people_route(
         request: Request, p: asyncpg.Pool = Depends(get_pool),
@@ -4266,6 +4270,9 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
     from src.api.global_map import router as global_map_router
 
     app.include_router(global_map_router)
+    from src.api.leftovers import router as leftovers_router
+
+    app.include_router(leftovers_router)
     return app
 
 

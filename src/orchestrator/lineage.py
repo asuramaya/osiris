@@ -353,9 +353,12 @@ async def _agent_of_session(pool: Any, session: str) -> str | None:
         "SELECT canonical FROM objects WHERE type = 'Agent' AND canonical = 'agent:' || $1", said)
 
 
-async def link_helpers_to_their_agents(actions: Actions, *, dry_run: bool = False) -> int:
+async def link_helpers_to_their_agents(
+    actions: Actions, *, dry_run: bool = False, source: str = _SOURCE,
+) -> int:
     """Helpers that carry the session they ran in and no word of who spawned them get that link,
-    where the session's agent is known. Returns how many."""
+    where the session's agent is known. Returns how many. `source` is who says so: a repair that
+    can be taken back gives its own name."""
     n, now = 0, datetime.now(UTC)
     for r in await actions.pool.fetch(
             "SELECT DISTINCT ON (o.id) o.id, a.value #>> '{}' AS session FROM objects o "
@@ -363,16 +366,20 @@ async def link_helpers_to_their_agents(actions: Actions, *, dry_run: bool = Fals
             "WHERE o.type = 'Agent' AND o.merged_into IS NULL AND EXISTS (SELECT 1 "
             "  FROM current_assertions s WHERE s.object_id = o.id AND s.name = 'is_sidechain') "
             "AND NOT EXISTS (SELECT 1 FROM links l WHERE l.from_id = o.id "
-            "  AND l.type = 'spawned_by') "
+            "  AND l.type = 'spawned_by' "
+            "  AND (l.valid_until IS NULL OR l.valid_until > now())) "
             "ORDER BY o.id, a.confidence DESC, a.observed_at DESC, a.id DESC"):
         parent = await _agent_of_session(actions.pool, r["session"] or "")
-        if parent is None:
+        if not parent:
+            continue
+        p = await actions.pool.fetchval(
+            "SELECT id FROM objects WHERE type = 'Agent' AND canonical = $1", parent)
+        if p is None or p == r["id"]:
             continue
         n += 1
         if not dry_run:
-            p = await actions.create_or_find_object("Agent", parent, _SOURCE)
-            if p != r["id"]:
-                await _link_once(actions, r["id"], p, "spawned_by", now)
+            await actions.create_link(r["id"], p, "spawned_by", source, now, _CONF,
+                                      evidence_class=_EC.value)
     return n
 
 
@@ -409,6 +416,7 @@ async def register_spawn(
         return None
     child = f"agent:{rid}"
     now = datetime.now(UTC)
+    await actions.come_back(child)
     a = await actions.create_or_find_object("Agent", child, _SOURCE)
 
     async def prop(name: str, value: Any) -> None:

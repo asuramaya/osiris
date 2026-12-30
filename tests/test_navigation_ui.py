@@ -484,8 +484,8 @@ def test_resume_all_start_box_digest_and_the_quiet_line_in_the_page(chromium_ava
             await page.keyboard.press("Enter"); await _posted(page, calls, "/home/start")
             out["posts"] = [(pth, b) for m, pth, b in calls if m == "POST" and pth.startswith("/home/")]
             await page.evaluate("openDetails('global', '', null)"); await _seen(page, "[data-hi=confirm-all]")
-            await page.evaluate("HOME_DATA.unsure = true; talkPaintFrame()")
-            out["unsure"] = await page.inner_text(".hi-unsure")
+            # in one step: the regular reading of Home may come in between and bring its own answer
+            out["unsure"] = await page.evaluate("(() => { HOME_DATA.unsure = true; talkPaintFrame(); return document.querySelector('.hi-unsure').innerText; })()")
             await browser.close()
             return out
 

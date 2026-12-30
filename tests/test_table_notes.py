@@ -17,6 +17,7 @@ from src.orchestrator.capture import open_thread, resolve_thread
 from src.orchestrator.compositions import run_spec
 from src.orchestrator.filing import maybe_of, projects_of, tally
 from src.orchestrator.lineage import link_helpers_to_their_agents, register_spawn
+from src.orchestrator.mounts import save_mount
 from src.orchestrator.object_kinds import count_new, kind_counts
 
 from tests.test_table_mail import _node, needs_node
@@ -195,14 +196,22 @@ async def test_old_agents_are_placed_where_that_is_certain_and_passers_by_leave_
     assert na.first_asked(next(r["chat"] for r in rows if r["canonical"] == "agent:bbbb0001")) == "Is the roof tight?"
     left = {r["canonical"]: r["verdict"] for r in await na.plan(pool, tmp_path, keep={"agent:bbbb0001"})}
     assert left["agent:bbbb0001"] == "keep" and left["agent:h1"] == "place"
-    assert await na.carry_out(a, rows, "one") == {"place": 3, "pass": 2}
+    assert await na.carry_out(a, rows, "one") == {"helpers": 2, "place": 3, "pass": 2}
     filed = await projects_of(pool, list(loose.values()))
     assert all(filed[loose[k]] == shed for k in ("agent:h1", "agent:aaaa0001-iii", "agent:bbbb0002"))
     status = "SELECT status FROM objects WHERE id=$1"
     assert await pool.fetchval(status, loose["agent:bbbb0001"]) == "retired"
     assert {r["canonical"] for r in await na.plan(pool, tmp_path)} == {"agent:bbbb0003", "agent:bbbb0004"}      # the second time only what is kept
-    assert await na.undo(a, "another") == {"place": 0, "pass": 0}
-    assert await na.undo(a, "one") == {"place": 3, "pass": 2} and await na.undo(a, "one") == {"place": 0, "pass": 0}
+    nothing = {"helpers": 0, "place": 0, "pass": 0}
+    assert await na.undo(a, "another") == nothing
+    assert await na.undo(a, "one") == {"helpers": 2, "place": 3, "pass": 2} and await na.undo(a, "one") == nothing
+    # all of it is as it was, also in what the counts say, and it can be done once more
+    assert not set(loose.values()) & (await projects_of(pool)).keys()
+    again = await na.plan(pool, tmp_path)
+    assert {r["canonical"]: (r["verdict"], r["project"]) for r in again} == got
+    assert await na.carry_out(a, again, "two") == {"helpers": 2, "place": 3, "pass": 2}
+    assert (await projects_of(pool))[loose["agent:bbbb0002"]] == shed
+    assert await na.undo(a, "two") == {"helpers": 2, "place": 3, "pass": 2}
     assert await pool.fetchval(status, loose["agent:bbbb0001"]) == "active"
 
 
@@ -214,3 +223,35 @@ def test_the_script_writes_only_under_a_label(words: list[str]) -> None:
     done = subprocess.run([sys.executable, "scripts/file_nameless_agents.py", *words], cwd=root, capture_output=True, text=True, timeout=60,
                           env={**os.environ, "PYTHONPATH": str(root)}, check=False)
     assert done.returncode == 2 and "--label" in done.stderr
+
+
+@pytest.mark.parametrize("how", ["mounts", "is resumed", "writes", "helps again"])
+async def test_who_was_taken_out_of_the_lists_is_back_in_them_the_moment_it_is_here(actions: Actions, tmp_path: Path, how: str) -> None:
+    a, pool = actions, actions.pool
+    here = {c: await _agent(a, c) for c in ("agent:cccc0001", "agent:cccc0002", "agent:cccc0003")}
+    rows = [r for r in await na.plan(pool, tmp_path) if r["canonical"] != "agent:cccc0003"]
+    assert (await na.carry_out(a, rows, "one"))["pass"] == 2
+    await a.set_status(here["agent:cccc0003"], "retired", "it said goodbye", "agent:cccc0003")
+
+    async def status(c: str) -> str:
+        return str(await pool.fetchval("SELECT status FROM objects WHERE id=$1", here[c]))
+    for c in ("agent:cccc0001", "agent:cccc0003"):
+        if how in ("mounts", "is resumed"):
+            await save_mount(pool, job_dir=str(tmp_path / "jobs" / c[6:]), agent_id=c, project=None, cwd="/tmp", model=None,
+                             session_key=None, alive=how == "mounts")
+        elif how == "writes":
+            await open_thread(a, f"{c} found a leak", kind="task", source=c, unlinked_because="a test")
+        else:
+            await register_spawn(a, c.removeprefix("agent:"))
+    assert await status("agent:cccc0001") == "active"
+    assert await status("agent:cccc0002") == "retired"      # the one that did not come
+    assert await status("agent:cccc0003") == "retired"      # and who went for a reason of its own stays gone
+    assert (await na.undo(a, "one"))["pass"] == 1 and await status("agent:cccc0001") == "active"
+
+
+async def test_a_mount_on_a_connection_of_its_own_brings_it_back_too(actions: Actions, tmp_path: Path) -> None:
+    oid = await _agent(actions, "agent:cccc0001")
+    await na.carry_out(actions, await na.plan(actions.pool, tmp_path), "one")
+    async with actions.pool.acquire() as conn:
+        await save_mount(conn, job_dir=str(tmp_path / "x"), agent_id="agent:cccc0001", project=None, cwd="/tmp", model=None, session_key=None)  # type: ignore[arg-type]
+    assert await actions.pool.fetchval("SELECT status FROM objects WHERE id=$1", oid) == "active"

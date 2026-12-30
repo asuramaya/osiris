@@ -25,6 +25,7 @@ from typing import Any
 
 import asyncpg
 
+from src.actions.core import PASSERS_BY
 from src.orchestrator.project_identity import resolve_merge_survivors
 
 _LIVE = "(l.valid_until IS NULL OR l.valid_until > now())"
@@ -60,7 +61,9 @@ _IMPLIED: tuple[str, ...] = (
     "GROUP BY l.from_id HAVING count(DISTINCT l.to_id) = 1",
     "SELECT DISTINCT ON (l.from_id) l.from_id AS object_id, l.to_id AS project_id "
     "FROM links l JOIN objects p ON p.id=l.to_id AND p.type='SoftwareProject' "
-    "WHERE l.type='works_in' AND ($1::uuid[] IS NULL OR l.from_id = ANY($1)) "
+    # an ended one still says where it last worked, but not one that a repair took back
+    f"WHERE l.type='works_in' AND ({_LIVE} OR l.source_id NOT LIKE '{PASSERS_BY}:%') "
+    "  AND ($1::uuid[] IS NULL OR l.from_id = ANY($1)) "
     f"ORDER BY l.from_id, {_LIVE} DESC, l.created_at DESC, l.id DESC",
 )
 
@@ -69,6 +72,7 @@ _KIN = (
     "SELECT l.from_id AS object_id, l.to_id AS kin_id FROM links l "
     "JOIN objects f ON f.id = l.from_id AND f.type = 'Agent' "
     "WHERE l.type IN ('spawned_by','succeeded_from','succeeds_seat','holds') "
+    f"  AND (l.type = 'holds' OR {_LIVE}) "
     "  AND l.to_id <> l.from_id AND ($1::uuid[] IS NULL OR l.from_id = ANY($1)) "
     "UNION SELECT a.object_id, k.id FROM current_assertions a "
     "JOIN objects f ON f.id = a.object_id AND f.type = 'Agent' "
