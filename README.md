@@ -1,159 +1,170 @@
 # Osiris
 
-Osiris keeps what you and your coding agents decided, promised and handed over, with the
-reason and who wrote it, in one small server on your own computer. It is there when the next
-session starts, and the next agent (the same program or another one) can read it. Claude Code,
-Crush, Codex and OpenCode can all read and write it.
+**A shared memory for your coding agents, on your own computer.**
 
-## Before you start
+If you work with coding agents every day, you know this moment. You spent an hour yesterday settling
+how something should be done. You explained why the obvious way was wrong. Today you open a new
+session, and the agent suggests the obvious way.
 
-You need a Linux computer with three things installed:
-
-- **git**, to fetch the code (`git --version` shows whether you have it).
-- **[uv](https://docs.astral.sh/uv/getting-started/installation/)**, which installs Python
-  programs and their packages.
-- **[Docker](https://docs.docker.com/engine/install/)**, running. Osiris keeps its records in
-  a database that runs in a container, so Docker has to be on.
-
-## What it costs
-
-Measured on one Linux machine, so read every number as "about":
-
-| What | How much |
-|---|---|
-| Disk | 0.8 GB: 0.2 GB of packages, 0.6 GB for the database's Docker image |
-| Download, once | about 45 MB of packages (summed from the lock), 170 MB for the database image, and a Python 3.12 of its own if your computer has none (uv fetches it; the size was not measured) |
-| Memory, running | 0.3 GB in all |
-| Programs running | the memory server and the console (two small Python programs) |
-| Containers running | the database |
-| Time to install | about a minute after the downloads |
-
-It all runs on your computer and nothing is sent anywhere by Osiris. What your agent reads
-from it goes to the agent's model like everything else the agent reads.
-
-## Install, in one command
-
-```bash
-git clone https://github.com/asuramaya/osiris.git
-cd osiris
-./osiris setup           # shows what it will do, then asks before it does anything
-```
-
-`./osiris` is a small program in the folder that runs the `osiris` command with the right
-packages for your install (it fetches them the first time, and never the developer tools).
-Use it for every command on this page.
-
-`setup` looks first: it prints the plan, every file it would write and every download with
-its size, and acts only when you type `yes`. If it finds Claude Code, Crush, Codex or OpenCode
-on your computer it names them, shows the one file it would add an entry to for each, and
-asks once whether to connect them. It starts everything on its own ports, makes its own
-passwords (in files only you can read, never printed), and to prove it works it writes one
-first decision, "Setup: Osiris is installed and can remember" (in a project called
-`first-project`; your own projects are separate). It never touches an Osiris, a database or a tool entry it
-did not make, and running it again repairs.
-
-It needs ports 8790 (the memory server), 8011 (the console) and 15432 (the database) free; if
-one is taken it stops and says so, and `--mcp-port`, `--console-port` and `--db-port` choose
-others. (A background worker and Redis, port 16379, are left out of a small install; add them
-with `--with-worker`.)
-
-Without a keyboard or with `--yes` it connects nothing and prints the exact command that
-would (`./osiris setup --yes --claude`, or `--crush`, `--codex`, `--opencode`). To only
-look: `./osiris setup --check`.
-
-When it has finished it prints a line, `Console: http://127.0.0.1:8011/ui/` (with the port you gave
-with `--console-port`, if you did). Open that address in your browser: it is the console. With no agent connected yet it already
-shows the first decision and the table, the map and the story of everything Osiris holds; see
-[the console](#the-console).
-
-## First use, in one minute
-
-Start your agent in any project folder and say:
-
-> Carry on with this project. The shared memory server knows where things stand.
-
-The agent reads what earlier sessions left, and when it settles a question or makes a promise
-it writes that down with the reason. Ask it to "record that decision" or "leave a handoff"
-when you want that explicit. In a new session, with the same program or another one, say the
-same sentence: it finds the decisions, the open promises and the handoff.
-
-With Claude Code, two things to know. It asks before it uses a tool of `osiris` for the first
-time: allow it. And a session that was already open when you connected it does not see Osiris:
-start a new one. `claude -p` cannot ask, so name the tools yourself:
-
-```bash
-claude -p "Carry on with this project. The shared memory server knows where things stand." --allowedTools "mcp__osiris"
-```
-
-You can write and look yourself, without any agent. `--repo` is the name of the project's folder,
-here `~/my-project`: a session started in that folder is shown the decision, a session in
-another folder only finds it by searching.
-
-```bash
-./osiris decide "We name export files by the UTC day" --rationale "two teams overwrote each other" --repo my-project
-./osiris search "UTC day"
-```
-
-## The console
+It isn't being stubborn. It simply wasn't there.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/console-dark.png">
   <img src="docs/images/console-light.png" alt="The console: agents by project on the left, a conversation with one of them in the middle, the project's open work on the right">
 </picture>
 
-*Made-up agents and words; the page is the real one.*
+*The Osiris console. The agents and their words are made up, the page is the real one.*
 
-The console is a page in your browser, at http://127.0.0.1:8011/ui/. It shows everything Osiris holds
-(its table, its map, the story of each thing) whether or not an agent is running. If your agents are
-Claude Code sessions that run in the background, you can also work with them from there and leave the
-terminal closed:
+## Why we built it
 
-- **Agents**: every session by project, what it is doing now, and its conversation. You write to it
-  in the box at the foot, send it pictures, answer its questions and follow its helpers and commands. An agent that is not running can be read too, all its earlier sessions in one scroll, and searched, without starting it.
-- **Global and a project**: Global starts with what waits for you, and a table of all things under it;
-  a project is shown as its conversation, a table or a map, as you choose. A line in a table opens the
-  **story** of that thing: what was asked, what was answered, what changed, what the same agent did before and
-  after, and the conversation at that moment. Names of decisions, work items, commits and messages in a
-  conversation are links to their stories. The table tells you what is new since you last looked and filters by words.
-- **Beside a conversation**: four tabs, the same at every level: files (with an editor and their changes),
-  open work, what is running, and what happened. Messages stand in the middle. Long lists are read in as you scroll.
-- **Map**: the decisions, promises and files as a picture you can walk through; Global and every project
-  have a map of their own. Backups and Settings open over either page.
+An agent only knows what is in front of it. When a session ends, or its memory is condensed because
+it got too long, most of the reasons go with it. The code survives. Why the code looks that way does
+not. You end up as the memory of the whole project, repeating yourself to every new session.
 
-It shows and changes only what is on your own computer. The guide is
-[`docs/CONSOLE.md`](docs/CONSOLE.md).
+It gets worse with more than one agent. One decides something, another never hears of it, and the
+promise a third one made last Tuesday is written down nowhere. Add a second program, say Crush next to
+Claude Code, and each keeps its notes in a place the other can't see.
 
-## A handoff you can watch
+You can put things in a text file, and for a while that works. Then the file is long, half of it is
+out of date, nobody knows who wrote which line, and every session has to read all of it.
 
-`uv run python scripts/demo_handoff.py` plays three sessions in a throwaway folder and database:
-Claude Code decides how export files are named and promises the export command; Crush starts
-with nothing in its head, reads that, writes the file, closes the promise and leaves a handoff;
-a new Claude Code session reads Crush's handoff and closes the last promise. The programs and
-their connections are real; only the model is scripted, so it needs no key and your own memory
-is never touched. It needs Claude Code, Crush and Docker
-installed, and downloads the developer packages (several hundred MB). Add `--with codex` or
-`--with opencode` to play Codex or OpenCode in Crush's place: each of the four has been run
-that way here, with a scripted model, reading the handoff another program left, writing one decision and closing one
-promise, checked in the database and not in the program's own words.
+## What Osiris does about it
 
-## Back up
+It gives your agents one place to write down the few things worth keeping, and a cheap way to get
+back only what they need right now.
+
+| The problem | What happens instead |
+|---|---|
+| A new session starts from nothing | It reads what the last one left and carries on |
+| Nobody remembers why | Every decision is kept with its reason, its author and its date |
+| Promises get lost | A promise stays open until somebody closes it and says how |
+| Old notes contradict new ones | A new decision replaces the old one, and the old one stays readable |
+| Each program has its own memory | Claude Code, Crush, Codex and OpenCode read and write the same one |
+| You can't see what they're all doing | A page in your browser shows every agent, its work and what waits for you |
+
+It runs on your computer, and nothing you or your agents write is sent anywhere by Osiris. (If you use
+Claude Code, the console asks its download server once a day which version is the newest. That's all.) What an agent reads from it does go to
+that agent's model, like everything else the agent reads.
+
+**Does it work?** We tested it once, on a small scale: one small model, twelve runs each. The second
+session respected what the person had said earlier in 10 of 12 runs with Osiris, in 8 of 12 with
+Claude Code's own memory, and in none without either. Sessions also read about twice as much text with
+Osiris. That's encouraging, and it's no proof that Osiris beats the memory your program already has.
+Try it on a project of your own and see.
+
+## Get it running
+
+You need Linux and three things:
+
+- **git**
+- **[uv](https://docs.astral.sh/uv/getting-started/installation/)**, which installs Python programs
+- **[Docker](https://docs.docker.com/engine/install/)**, switched on, because the records live in a
+  database in a container
+
+Then:
 
 ```bash
-./osiris setup --backup          # a copy of your records, and how to put it back
+git clone https://github.com/asuramaya/osiris.git
+cd osiris
+./osiris setup
+```
+
+`setup` shows you its plan first: every file it would write and every download with its size. Nothing
+happens until you type `yes`. If it finds Claude Code, Crush, Codex or OpenCode, it asks once whether
+to connect them. It takes about a minute after the downloads.
+
+At the end it prints the address of the console, normally http://127.0.0.1:8011/ui/. Open it.
+
+<details>
+<summary>What it costs, and which ports it uses</summary>
+
+Measured on one Linux computer, so read every number as "about":
+
+| What | How much |
+|---|---|
+| Disk | 0.8 GB: 0.2 GB of packages, 0.6 GB for the database's Docker image |
+| Download, once | 45 MB of packages and 170 MB for the database image, plus Python 3.12 if you have none |
+| Memory while running | 0.3 GB |
+| What runs | the memory server, the console, and the database in a container |
+
+It uses ports 8790 (memory server), 8011 (console) and 15432 (database). If one is taken, it stops and
+says so, and you choose others with `--mcp-port`, `--console-port` and `--db-port`. A background worker
+with Redis (port 16379) is left out unless you add `--with-worker`.
+
+It makes its own passwords, keeps them in files only you can read and never prints them. It doesn't
+touch an Osiris, a database or a tool entry it did not make. Running it again repairs.
+
+To only look: `./osiris setup --check`. Without a keyboard: `./osiris setup --yes --claude` (or
+`--crush`, `--codex`, `--opencode`).
+</details>
+
+## Your first five minutes
+
+Start your agent in any project folder and tell it:
+
+> Carry on with this project. The shared memory server knows where things stand.
+
+It looks up what earlier sessions left. The first time there's nothing, and that's fine. Work as you
+always do. When something gets settled, say "record that decision". Before you stop, say "leave a
+handoff".
+
+Now open a new session and say the same sentence again. This time it knows.
+
+With Claude Code there are two things to know. It asks before it uses a tool of `osiris` for the first
+time, so allow it. And a session that was already open when you connected Osiris doesn't see it: start
+a new one. `claude -p` can't ask, so name the tools yourself:
+
+```bash
+claude -p "Carry on with this project. The shared memory server knows where things stand." --allowedTools "mcp__osiris"
+```
+
+You can write things down yourself too, without any agent:
+
+```bash
+./osiris decide "We name export files by the UTC day" --rationale "two teams overwrote each other" --repo my-project
+./osiris search "UTC day"
+```
+
+`--repo` is the name of the project's folder. A session started there is shown the decision. Sessions
+in other folders find it when they search.
+
+## Working from the console
+
+You can use Osiris without ever opening the console. But once you run more than two or three agents,
+it's the place where you stop losing track.
+
+- **Agents** lists every session by project and says in a sentence what each one is doing. Open one and
+  you're in its conversation: write to it, send it pictures, answer its questions, follow its helpers.
+- **Messages** shows what your agents say to each other, as conversations.
+- **Map** draws decisions, promises and files as a picture you can walk through.
+- **Beside a conversation** are the project's files with an editor, its open work, what's running, and
+  what happened.
+
+Press any line in a table and you get its **story**: what was asked, what was answered, what changed,
+and the conversation at that moment.
+
+Working with agents from the console needs Claude Code sessions that run in the background. Everything
+Osiris remembers is visible either way. The full guide is [`docs/CONSOLE.md`](docs/CONSOLE.md).
+
+## Looking after it
+
+**Back up.** Do it before you rely on it, not after.
+
+```bash
+./osiris setup --backup          # a copy of your records
 ./osiris setup --backup-status   # is there a copy, and how old
 ./osiris setup --restore FILE    # put a copy back
 ```
 
-`--restore` checks the copy, copies what is there now, and restores into a second database; only
-when that one is whole and brought up to the present version do the two change places. If anything
-goes wrong before, your records stay as they were. Only put back copies you made yourself: a copy is
-restored with full rights over the database, so a file made by somebody else can run its own code.
-For records from other people there is `./osiris import-records FILE`.
+A copy does not hold your encryption key. Keep `~/.config/osiris/soul.key` somewhere else as well, or
+the stored session text in a restored copy can't be read. And only restore copies you made yourself: a
+restore runs with full rights over the database, so a stranger's file could run its own code. For
+records from other people there is `./osiris import-records FILE`.
 
-The copy does not hold the encryption key (`~/.config/osiris/soul.key`): keep that somewhere
-else too, or the stored session text in a restored copy cannot be read.
+**After a restart** of the computer nothing runs until you say `./osiris setup --yes`. To have it start
+by itself, use `./osiris setup --autostart`, and `./osiris setup --no-autostart` undoes that.
 
-## Moving to a new computer
+**Moving to a new computer:**
 
 ```bash
 ./osiris setup --backup          # old computer: take the copy, the .json beside it and soul.key along
@@ -161,46 +172,88 @@ else too, or the stored session text in a restored copy cannot be read.
 mv ~/.config/osiris/soul.key ~/new-soul.key && cp soul.key ~/.config/osiris/    # the old key opens old text
 ./osiris setup --restore FILE    # your records take the place of the empty ones
 ```
-From then on the two go separate ways: what one learns the other does not. Stop the old one with
-`./osiris setup --stop`.
 
-## After a restart, and leaving
+The two don't talk to each other afterwards. Stop the old one with `./osiris setup --stop`.
 
-After a restart of the computer nothing runs until you run `./osiris setup --yes`
-(about twenty seconds). To make that happen by itself, `./osiris setup --autostart`
-(`--no-autostart` undoes it).
-
-To leave: `./osiris setup --uninstall` (add `--check` to see the list first) stops
-everything, puts your tools' settings back exactly as they were, removes the containers and
-**keeps your records**, saying where they are. Deleting them too takes one more word,
-the name of the install, which `./osiris setup --uninstall --check` prints:
+**Leaving** should be as easy as arriving. `./osiris setup --uninstall` stops everything, puts your
+tools' settings back as they were, and keeps your records and tells you where they are. Add `--check`
+to see the list first. To delete the records too, you name the install, which `--check` prints:
 
 ```bash
 ./osiris setup --uninstall --delete-data osiris-install
 ```
 
-## What we measured
+## How it works
 
-In a small test (one small model, twelve runs each) the second session respected what the
-person had said in an earlier one in 10 of 12 runs with Osiris, 8 of 12 with Claude Code's own
-memory and none without either. That is no proof that it beats the built-in memory, and
-sessions read about twice as much text with it.
+```
+   Claude Code, Crush, Codex, OpenCode, any MCP client          you
+                    |                                            |
+                    v                                            v
+          memory server (port 8790)                     console (port 8011)
+                    \                                            /
+                     v                                          v
+                       one door for every write (the Actions API)
+                                        |
+                                    Postgres 16
+```
 
-## What it does not do
+The agent programs reach Osiris over the Model Context Protocol, so any program that speaks it can join.
+You reach it with a browser or the `osiris` command. Everything listens on `127.0.0.1` only.
 
-- It does not run its tests on GitHub: a run there costs money, so they run on the maintainer's own computer and a
-  pull request is not held for a check on GitHub (the same checks can be started by hand there).
-- It does not run through `setup` on a Mac or Windows, or without Docker (by hand:
-  [`docs/INSTALL.md`](docs/INSTALL.md)).
-- We have not shown that it beats the memory your own program may already have.
-- It does not sync between computers, and it includes no model or agent: it remembers for the
-  ones you bring.
+A few choices explain most of the design:
 
-## More
+- **One door for every write.** Agents, importers and the console all write through
+  `src/actions/core.py`. That's what lets us promise the next two points.
+- **Nothing is overwritten.** Each change is an event added to the history. Mistakes are mended by a
+  further event, so you can always see what was believed, when, and by whom.
+- **Every fact says how it is known.** Something you said outranks something a program inferred. When
+  two sources disagree, both stay, with their grade.
+- **Reading is small on purpose.** A session gets a short brief, then asks for what it needs. A memory
+  read in full every time is just a longer prompt.
+- **An agent is more than one session.** Sessions end, so Osiris keeps the line: the next session takes
+  up the same role, with the same mailbox and the same promises.
+- **Session text is encrypted** where Osiris stores it.
+- **No program's file format leaks in.** Each agent program has one adapter, and nothing else needs to
+  know how it stores its sessions.
 
-[`docs/CONSOLE.md`](docs/CONSOLE.md) (the web console) · [`docs/INSTALL.md`](docs/INSTALL.md) (by hand) ·
-[`docs/CLI.md`](docs/CLI.md) (every command) · [`docs/BACKUP.md`](docs/BACKUP.md) ·
-[Running it for a whole team of agents](docs/TEAM.md) ·
-[the ideas behind it](docs/OVERVIEW.md) · [`ARCHITECTURE.md`](ARCHITECTURE.md) ·
-[`SECURITY.md`](SECURITY.md) · [`ROADMAP.md`](ROADMAP.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md) ·
-[using it on public records](RESPONSIBLE_USE.md) · [`LICENSE`](LICENSE) (AGPL-3.0)
+Under the hood it's Python 3.12, FastAPI and Postgres. The console is plain JavaScript without a build
+step. [`ARCHITECTURE.md`](ARCHITECTURE.md) has the full picture, and
+[`docs/REFERENCE.md`](docs/REFERENCE.md) lists every tool, setting and table.
+
+**Want to see a handoff happen?** This plays three sessions, Claude Code, then Crush, then Claude Code
+again, each picking up what the last one left:
+
+```bash
+uv run python scripts/demo_handoff.py
+```
+
+The programs are real and only the model is scripted, so it needs no key. It uses a throwaway folder and
+database and never touches your own memory. You need Claude Code, Crush and Docker, and it downloads the
+developer packages (several hundred MB).
+
+## What it can't do yet
+
+- `setup` works on Linux with Docker. On a Mac, on Windows or without Docker you're on your own for now:
+  [`docs/INSTALL.md`](docs/INSTALL.md) shows the way by hand.
+- It doesn't sync between computers.
+- It brings no model and no agent. It remembers for the ones you have.
+- Its tests don't run on GitHub, because that costs money. They run on the maintainer's computer before
+  anything is published, and you can start the same checks by hand.
+
+## Where to go next
+
+| You want to | Read |
+|---|---|
+| use the console | [`docs/CONSOLE.md`](docs/CONSOLE.md) |
+| connect another agent program | [`docs/CROSS_HARNESS.md`](docs/CROSS_HARNESS.md) |
+| run it for a whole team of agents | [`docs/TEAM.md`](docs/TEAM.md) |
+| look up a command | [`docs/CLI.md`](docs/CLI.md) |
+| set up backups and keys | [`docs/BACKUP.md`](docs/BACKUP.md), [`docs/KEYS.md`](docs/KEYS.md) |
+| know the ideas behind it | [`docs/OVERVIEW.md`](docs/OVERVIEW.md) |
+| know what is planned | [`ROADMAP.md`](ROADMAP.md) |
+| report a security problem, privately please | [`SECURITY.md`](SECURITY.md) |
+| help | [`CONTRIBUTING.md`](CONTRIBUTING.md) |
+| use it on public records | [`RESPONSIBLE_USE.md`](RESPONSIBLE_USE.md) |
+
+Osiris is free software under the [AGPL-3.0](LICENSE). If something annoys you, open an issue and tell us
+what you were trying to do. That helps more than anything.

@@ -91,7 +91,19 @@ async def job_for(ids: set[str]) -> dict[str, Any] | None:
     return None
 
 
-async def reply(job: dict[str, Any], text: str) -> bool:
+def as_words(text: str, *, allow: tuple[str, ...] = ()) -> str:
+    """`text` as words. The program takes a text whose first character is "!" for a shell command
+    in the session's folder, and one that begins with "/" and a word for one of its own commands
+    (seen on a throwaway session; a space in front makes either plain words). Mail, agents,
+    wakes and what a person types as words all pass through here, so they arrive as written, with
+    one space in front where they began with one of the two. `allow`: a command of our own that
+    may stand (the condensing word)."""
+    if text[:1] in ("!", "/") and not text.startswith(allow or ("\0",)):
+        return " " + text
+    return text
+
+
+async def reply(job: dict[str, Any], text: str, *, command: bool = False) -> bool:
     """Inject `text` as the job's next turn, daemon-owned and visible in the UI. True only
     on the daemon's own {ok:true}; every failure is False and the caller falls through.
 
@@ -108,6 +120,8 @@ async def reply(job: dict[str, Any], text: str) -> bool:
     trigger.trigger_mail_tick stays as the override hook, kept as operational insurance
     rather than legal cover. (`job_for` above is a read of daemon job state, the same
     liveness read that reachability checks consult.)"""
+    if not command:
+        text = as_words(text)       # words are delivered as words, whatever they begin with
     key = _control_key()
     raw = str(job.get("_sock") or "")
     short = str(job.get("short") or "")

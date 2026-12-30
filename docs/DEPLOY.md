@@ -16,7 +16,7 @@ stop without taking the others down.
 |------|---------|------|-----------|
 | `osiris-mcp` | `python -m src.mcp_server` | the memory server all agents use | agents cannot read or write until it is back; its socket stays open during a restart |
 | `osiris-worker` | `arq src.workers.arq_worker.WorkerSettings` | background work: the queue, watches, scheduled jobs, repair of broken runs | that work waits and goes on after a restart |
-| `osiris-console` | `uvicorn --factory src.api.app:create_app` | the pages for people | the pages are away, nothing else |
+| `osiris-console` | `uvicorn --factory src.api.app:create_app` | the pages for people | the pages are away, nothing else; its socket stays open during a restart |
 | `osiris-manager` | `python -m src.manager.daemon` | holds the terminals of agent sessions started through it, and lists and ends them | those sessions cannot be started or reached |
 | `osiris-pulse` | `python -m src.orchestrator.pulse --watch N` | notices new commits in your repositories and reads them in; never writes to them | new commits are not noticed |
 | `osiris-boot-heal` | a short script at start | puts damaged service files right before the others start | nothing, until a file is damaged |
@@ -32,7 +32,7 @@ Run it from the checkout after you pull new code. It:
 1. refuses if a tracked file under `src/` has uncommitted changes, and names the files,
 2. runs waiting migrations before anything restarts, and stops if one fails,
 3. makes the encryption key and the backup password if they are missing,
-4. installs changed service files and timers,
+4. makes the program's compiled files, then installs changed service files and timers,
 5. restarts the services and checks that they answer,
 6. as the very last step, after smoke is green, moves an older install off the public database
    password (`osiris secrets move`; it says what it will do first, and puts everything back if it

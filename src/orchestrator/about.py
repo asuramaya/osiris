@@ -140,7 +140,7 @@ def matches(
 # --- what the person said ------------------------------------------------------------------------
 
 # Set on a ruling written through the small profile, where the word means "the person said so".
-# Elsewhere a decision without a kind is a ruling too, so the kind alone proves nothing.
+# Elsewhere one without a kind was filed as a ruling for long, so the kind alone proves nothing.
 SAID = "person_said"
 WORDS_ROOM = 3000
 # "Where you would ask first, still ask" stood here for permission (delete, publish, pay). Real

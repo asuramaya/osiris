@@ -176,7 +176,8 @@ async def test_only_this_console_on_this_machine_may_press(
     pressed: list[str] = []
 
     async def fake(session: str, text: str, sender: str | None = None,
-                   list_sessions: Any = None, person: bool = False) -> tuple[bool, str]:
+                   list_sessions: Any = None, person: bool = False,
+                   typed: bool = False) -> tuple[bool, str]:
         pressed.append(text)
         return True, "Delivered."
 

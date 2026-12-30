@@ -182,12 +182,15 @@ async def known_agent(pool: asyncpg.Pool, name: str) -> str | None:
 async def send(
     session: str, text: str, *, find_job: FindJob | None = None, say: Say | None = None,
     sender: str | None = None, list_sessions: ListSessions | None = None, person: bool,
+    typed: bool = False,
 ) -> tuple[bool, str]:
     """Say `text` to a running session, as the operator typing in its window would, or, when
     `sender` names an agent (already checked against the roster), as that agent. With
     `list_sessions`, the list the page was drawn from, whoever does not run there is refused
     first: page and answer never differ. `person`: these are the words the person typed to it,
-    the only ones that may reach a session that waits for an answer."""
+    the only ones that may reach a session that waits for an answer. `typed`: the person wrote them
+    in the box of that chat, so a "/" at the start is a command of the program, as in its own
+    window; everywhere else it is delivered as words."""
     from src.orchestrator import harness_process
 
     if (wrong := _bad(text)) is not None:
@@ -200,9 +203,12 @@ async def send(
     if job is None:
         return False, harness_process.NOT_RUNNING
     words = peer_words(sender, text) if sender else text.strip()
+    if words[:1] == "!":            # the program would run it as a command, not read it as words
+        return False, harness_process.SHELL_REFUSED
+    order = typed and sender is None and words.startswith("/")
     if not person and await asyncio.to_thread(harness_process.asks_a_person, job):
         return False, WAITS_FOR_ANSWER
-    if not await (say or partial(harness_process.speak, person=person))(job, words):
+    if not await (say or partial(harness_process.speak, person=person, command=order))(job, words):
         return False, "Claude Code did not take the message, so it was not sent. Try again."
     return True, "Handed to the session. A busy one reads it after its current step."
 

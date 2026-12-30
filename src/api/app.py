@@ -158,6 +158,32 @@ async def compute_stats(pool: asyncpg.Pool, redis: Any, case_id: uuid.UUID) -> d
     }
 
 
+# The lists beside a long conversation (what happened since you looked, the mail, the
+# conversations, the folded notes) are asked for every 8 seconds by an open page. They were kept
+# for 5, so the answer was gone at each asking and was worked out anew every time (0.12 s and 0.3 s
+# of the processor). Kept for 9, the asking after the one that worked it out is a lookup: half the
+# readings, an answer at most 9 s old, and a change the person makes (a button) still clears it.
+POLL_KEPT = 9.0
+
+# The mail and the conversations change only when something is written, so they are kept for a
+# minute under a key that names what the lists show: the newest message and conversation (the
+# primary keys, exact and at once) and the number of writes to the five tables behind them (a
+# message read, a person joined; the database counts these itself and shows them within about a
+# second). Nothing new: the key is the same and the asking is a lookup. Something new: the key
+# differs and the answer is worked out at that very asking. One small read, about a millisecond.
+LIST_KEPT = 60.0
+_STAMP = (
+    "SELECT (SELECT max(id) FROM fleet_messages), (SELECT max(id) FROM conversations), "
+    "(SELECT coalesce(sum(n_tup_ins + n_tup_upd + n_tup_del), 0) FROM pg_stat_user_tables "
+    " WHERE relname IN ('fleet_messages', 'message_recipients', 'message_addressees', "
+    "'conversations', 'conversation_people'))")
+
+
+async def change_stamp(pool: asyncpg.Pool) -> tuple[Any, ...]:
+    """What the mail and conversation lists depend on, in one small read."""
+    return tuple(await pool.fetchrow(_STAMP) or ())
+
+
 def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
     async def _prime(app: FastAPI) -> None:
         import httpx
@@ -3129,6 +3155,18 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
         return _home_guard(request) or {"results": await resume(p, body.sessions)}
 
+    @app.post("/program/look-again", response_model=None)
+    async def program_look_again_route(request: Request) -> dict[str, Any] | JSONResponse:
+        """Ask again about the login and the version of the program, now: what was kept is not
+        believed. One person's click on this machine; it changes nothing and only reads."""
+        from src.orchestrator import program_notes
+
+        if (denied := _home_guard(request)) is not None:
+            return denied
+        lines = await program_notes.refresh(again=True)
+        return {"ok": True, "detail": "Looked again: " + (
+            "nothing needs doing." if not lines else "what it says is above.")}
+
     @app.get("/home/restart", response_model=None)
     async def home_restart_route(
         request: Request, p: asyncpg.Pool = Depends(get_pool),
@@ -3179,7 +3217,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             if sender is None:
                 return {"ok": False, "detail": "That is not an agent on the roster."}
         ok, detail = await send(body.session, body.text, sender=sender, list_sessions=_listed,
-                                person=sender is None)
+                                person=sender is None, typed=sender is None)
         return {"ok": ok, "detail": detail}
 
     @app.post("/agents/trust", response_model=None)
@@ -3341,7 +3379,8 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         and nothing else calls it."""
         from src.orchestrator import condense_act
 
-        return _home_guard(request) or await condense_act.start(p, body.session, body.keep)
+        return _home_guard(request) or await condense_act.start(
+            p, body.session, body.keep, cut=body.in_turn)
 
     @app.post("/agents/compact/anyway", response_model=None)
     async def agents_compact_anyway_route(
@@ -3448,6 +3487,11 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         levels = ClaudeAdapter().effort_levels()
         if levels:
             out["effort_levels"] = levels
+        from src.orchestrator import turn_cut
+
+        out["cut"] = {"wait_minutes": int(turn_cut.FREE_WAIT // 60),
+                      "mark": await asyncio.to_thread(turn_cut.mark_of, job),
+                      "watches": turn_cut.watches_of(state)}
         return out
 
     @app.post("/agents/mode", response_model=None)
@@ -3622,10 +3666,10 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             return denied
         try:
             return await request.app.state.warm.cached(  # type: ignore[no-any-return]
-                ("messages", which, project, q, before, limit),
+                ("messages", which, project, q, before, limit, await change_stamp(p)),
                 lambda: messages.list_exchanges(
                     p, _names(), which=which, project=project, q=q, before=before, limit=limit),
-                ttl=5.0)
+                ttl=LIST_KEPT)
         except ValueError as exc:
             return JSONResponse({"ok": False, "detail": str(exc)}, status_code=400)
 
@@ -3695,7 +3739,8 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
         try:
             return await request.app.state.warm.cached(  # type: ignore[no-any-return]
-                ("conversations", level, project, agent, q, before, limit), read, ttl=5.0)
+                ("conversations", level, project, agent, q, before, limit,
+                 await change_stamp(p)), read, ttl=LIST_KEPT)
         except ValueError as exc:
             return JSONResponse({"ok": False, "detail": str(exc)}, status_code=400)
 
@@ -3921,7 +3966,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
     @app.get("/needs", response_model=None)
     async def needs_route(
         request: Request, p: asyncpg.Pool = Depends(get_pool),
-    ) -> dict[str, Any] | JSONResponse:
+    ) -> Response | JSONResponse:
         """Everything that needs the operator across all projects, once each: Home's live
         prompts and Work's open threads in one list (orchestrator/needs.py). Read only, private."""
         from src.orchestrator.needs import read_needs
@@ -3932,8 +3977,24 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         # bar and the details, instead of one each every few seconds (see warm_cache.py)
         # one reading for the list, the bar and the details; the notes and the possible duplicates
         # come as their counts (children_pending) and are read when a row is opened: /needs/children
-        return await request.app.state.warm.get(  # type: ignore[no-any-return]
+        body = await request.app.state.warm.get(
             "needs", lambda: read_needs(p, children=False, home=_kept_home))
+        return _unchanged_or_whole(request, body)
+
+    def _unchanged_or_whole(request: Request, body: Any) -> Response:
+        """The answer, with a tag made of its words. A page that asks again and holds the same
+        words gets a short "not changed" and keeps what it had (the browser does this by itself for
+        a tagged answer that must be checked each time): the list of what needs the person is some
+        25 KB and changes a few times an hour, and it was sent whole at every reading."""
+        from fastapi.encoders import jsonable_encoder
+
+        raw = _json.dumps(jsonable_encoder(body), separators=(",", ":"), sort_keys=True,
+                          ensure_ascii=False).encode()
+        tag = '"' + hashlib.blake2b(raw, digest_size=12).hexdigest() + '"'
+        headers = {"ETag": tag, "Cache-Control": "private, no-cache"}
+        if tag in [x.strip() for x in request.headers.get("if-none-match", "").split(",")]:
+            return Response(status_code=304, headers=headers)
+        return Response(raw, media_type="application/json", headers=headers)
 
     @app.get("/story", response_model=None)
     async def story_route(
@@ -4006,7 +4067,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
                                 status_code=400)
 
         return await request.app.state.warm.cached(  # type: ignore[no-any-return]
-            ("needs-children", kind), lambda: read_folded(p, kind), ttl=5.0)
+            ("needs-children", kind), lambda: read_folded(p, kind), ttl=POLL_KEPT)
 
     @app.get("/needs/item", response_model=None)
     async def needs_item_route(
@@ -4032,7 +4093,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             since = since.replace(tzinfo=UTC)
         return await request.app.state.warm.cached(  # type: ignore[no-any-return]
             ("needs-since", since.isoformat() if since else None),
-            lambda: since_looked(p, since), ttl=5.0)
+            lambda: since_looked(p, since), ttl=POLL_KEPT)
 
     @app.post("/needs/later", response_model=None)
     async def needs_later_route(
@@ -4811,6 +4872,7 @@ class AgentEffortBody(BaseModel):
 class AgentCompactBody(BaseModel):
     session: str
     keep: str = ""
+    in_turn: bool = False       # the button: in the middle of a turn, stop it at a free moment
 
 
 class ConsoleListBody(BaseModel):

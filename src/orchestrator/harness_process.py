@@ -176,6 +176,11 @@ class ProcessAdapter(Protocol):
 
     async def update_attempt(self) -> dict[str, str] | None: ...
 
+    # The newest version the program's makers have published, for the channel this computer
+    # follows: {version, channel} or None. One plain read of a public address; nothing about this
+    # computer is sent.
+    async def newest_release(self) -> dict[str, str] | None: ...
+
     async def compact(self, *, session_id: str, keep: str = "") -> dict[str, Any]: ...
 
     # What the program lets a person choose for one chat: how hard it thinks.
@@ -316,6 +321,45 @@ def last_update_attempt(text: str) -> dict[str, str] | None:
     return {"result": found.group(1), "on": found.group(2)} if found else None
 
 
+def words_of(text: str) -> str:
+    """A first message or a waking word as words (see claude_daemon.as_words): never a command of
+    the program. The condensing word of our own may stand."""
+    from src.ingest.harness import claude_daemon
+
+    return claude_daemon.as_words(text, allow=("/compact",))
+
+
+SHELL_REFUSED = ("A message that begins with ! is run by the program as a command, so it is not "
+                 "sent as words. Start it with another character.")
+
+
+RELEASES = "https://downloads.claude.ai/claude-code-releases/"
+CHANNELS = ("latest", "stable")
+
+
+def update_channel() -> str:
+    """The channel this computer's program follows for updates (its settings file; "latest" where
+    it says nothing)."""
+    got, _why = _read_settings()
+    word = (got or {}).get("autoUpdatesChannel")
+    return word if word in CHANNELS else CHANNELS[0]
+
+
+def read_newest_release(channel: str, *, opener: Any = None) -> str | None:
+    """The version the makers publish on `channel`, or None when it cannot be read. A plain GET
+    that carries nothing about this computer: no version, no id, only a generic client name."""
+    import re
+    import urllib.request
+
+    request = urllib.request.Request(RELEASES + channel, headers={"User-Agent": "version-check"})
+    try:
+        with (opener or urllib.request.urlopen)(request, timeout=10) as got:
+            text = got.read(64).decode("ascii", "replace").strip()
+    except (OSError, ValueError):
+        return None
+    return text if re.fullmatch(r"\d+(\.\d+){1,3}", text) else None
+
+
 def stop_argv(key: str) -> list[str]:
     return [PROGRAM, "stop", key]
 
@@ -361,13 +405,14 @@ def background_argv(
     if settings:
         cmd += ["--settings", settings]
     if prompt:
-        cmd += ["--", prompt]   # `--`: --allowedTools takes every value up to it
+        cmd += ["--", words_of(prompt)]   # `--`: --allowedTools takes every value up to it
     return cmd
 
 
 def continue_argv(resume_session: str, prompt: str | None) -> list[str]:
     """A session that keeps its own record continues by it, and any option would start a copy."""
-    return [PROGRAM, "--bg", "--resume", resume_session, *(["--", prompt] if prompt else [])]
+    return [PROGRAM, "--bg", "--resume", resume_session,
+            *(["--", words_of(prompt)] if prompt else [])]
 
 
 def headless_argv() -> list[str]:
@@ -696,6 +741,9 @@ class _Questions:
     async def update_attempt(self) -> dict[str, str] | None:
         return None
 
+    async def newest_release(self) -> dict[str, str] | None:
+        return None
+
     async def compact(self, *, session_id: str, keep: str = "") -> dict[str, Any]:
         return {"said": False, "why": f"A chat of {self.name} cannot be condensed from here."}
 
@@ -881,12 +929,15 @@ class ClaudeAdapter(_Questions):
             return {"reachable": False, "why": str(exc)}
         return {"reachable": True, "why": ""}
 
-    async def say(self, *, session_id: str, text: str) -> dict[str, Any]:
-        """Say `text` to a running session as its next turn."""
+    async def say(self, *, session_id: str, text: str, command: bool = False) -> dict[str, Any]:
+        """Say `text` to a running session as its next turn. A command of the program (the
+        condensing word, how hard to think) says so; any other text arrives as words."""
         job = await find_job({session_id, session_id[:8]}) if session_id else None
         if job is None:
             return {"said": False, "why": NOT_RUNNING}
-        if not await speak(job, text):
+        if text[:1] == "!" and not command:
+            return {"said": False, "why": SHELL_REFUSED}
+        if not await speak(job, text, command=command):
             return {"said": False, "why": "Claude Code did not take the message."}
         return {"said": True, "why": ""}
 
@@ -1020,6 +1071,11 @@ class ClaudeAdapter(_Questions):
         return {"known": True, "logged_in": bool(got["loggedIn"]),
                 "expires": got.get("loginExpiresAt") or None, "why": ""}
 
+    async def newest_release(self) -> dict[str, str] | None:
+        channel = update_channel()
+        got = await asyncio.to_thread(read_newest_release, channel)
+        return {"version": got, "channel": channel} if got else None
+
     async def version(self, rows: list[dict[str, Any]] | None = None) -> dict[str, Any]:
         """The version a start picks, the versions on the computer, which running sessions are
         on an older one, and (from `doctor`, slow, so asked only here) the last try to update."""
@@ -1038,7 +1094,7 @@ class ClaudeAdapter(_Questions):
     async def compact(self, *, session_id: str, keep: str = "") -> dict[str, Any]:
         """Ask a running session to condense its chat now, keeping what `keep` says."""
         return await self.say(
-            session_id=session_id, text=f"/compact {keep}".strip())
+            session_id=session_id, text=f"/compact {keep}".strip(), command=True)
 
     def effort_levels(self) -> list[str]:
         return list(EFFORT_LEVELS)
@@ -1047,7 +1103,7 @@ class ClaudeAdapter(_Questions):
         """Ask a running session to think at this level from its next turn on."""
         if level not in EFFORT_LEVELS:
             return {"said": False, "why": "That is not a level it has."}
-        return await self.say(session_id=session_id, text=f"/effort {level}")
+        return await self.say(session_id=session_id, text=f"/effort {level}", command=True)
 
     async def connected(self, cwd: str | None = None) -> dict[str, Any]:
         """The tools and plugins of this program on this computer. Tools are read from files
@@ -1083,12 +1139,13 @@ class ClaudeAdapter(_Questions):
 
         from src.orchestrator import transcript_cut
 
-        place = re.match(r"^(\d+)(?:\.\d+)?$", at or "")
+        place = re.match(r"^(\d+)(?:\.(\d+|r))?$", at or "")
         if place is None:
             return {"possible": False, "why": "That is not a message of this chat."}
         try:
             cut = await asyncio.to_thread(
-                transcript_cut.cut_after_turn, path, int(place.group(1)))
+                transcript_cut.cut_at_free_line if place.group(2) == "r"
+                else transcript_cut.cut_after_turn, path, int(place.group(1)))
         except transcript_cut.CannotCut as exc:
             return {"possible": False, "why": str(exc)}
         return {"possible": True, "ended_at": cut.ended_at, "inside_turn": cut.inside_turn}
@@ -1122,14 +1179,15 @@ class ClaudeAdapter(_Questions):
 
         from src.orchestrator import transcript_cut
 
-        found = re.match(r"^(\d+)(?:\.\d+)?$", at or "")
+        found = re.match(r"^(\d+)(?:\.(\d+|r))?$", at or "")
         path = await asyncio.to_thread(self._chat_file, session_id)
         if found is None or isinstance(path, str):
             return {"forked": False, "why": path if isinstance(path, str)
                     else "That is not a message of this chat."}
         try:
             cut = await asyncio.to_thread(
-                transcript_cut.cut_after_turn, path, int(found.group(1)))
+                transcript_cut.cut_at_free_line if found.group(2) == "r"
+                else transcript_cut.cut_after_turn, path, int(found.group(1)))
         except transcript_cut.CannotCut as exc:
             return {"forked": False, "why": str(exc)}
         new_id = str(uuid.uuid4())
@@ -1180,7 +1238,8 @@ def asks_a_person(job: dict[str, Any]) -> bool:
     return isinstance(block, dict) and bool(block.get("questions"))
 
 
-async def speak(job: dict[str, Any], text: str, *, person: bool = False) -> bool:
+async def speak(job: dict[str, Any], text: str, *, person: bool = False,
+                command: bool = False) -> bool:
     """Say `text` to a running session as its next turn. True only when the program took it.
     While the session waits for a person's answer only the person's own words (`person`) go in:
     a letter or a word of Osiris's would be taken for the answer."""
@@ -1188,7 +1247,7 @@ async def speak(job: dict[str, Any], text: str, *, person: bool = False) -> bool
 
     if not person and await asyncio.to_thread(asks_a_person, job):
         return False
-    return await claude_daemon.reply(job, text)
+    return await claude_daemon.reply(job, text, command=command)
 
 
 def needs_of(session: str) -> str | None:

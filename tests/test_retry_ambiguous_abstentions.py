@@ -7,6 +7,7 @@ exactly one live survivor. Lane-agnostic, since it never re-derives anything.
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 
 from src.actions.core import Actions
 from src.ontology.catalog import ensure_type
@@ -177,3 +178,46 @@ async def test_retry_ambiguous_is_lane_agnostic_across_link_types_at_once(
         "SELECT to_id FROM links WHERE from_id=$1 AND type='gate_rel_b'", o2)
     assert linked1 == t1
     assert linked2 == t3
+
+
+async def test_a_candidate_that_was_merged_is_the_one_it_was_merged_into_and_not_ruled_out(
+    actions: Actions,
+) -> None:
+    """A project got a new name: the old one was merged into the new. The writer worked there and
+    in another. That is still two, and never the other one for want of the first."""
+    old, new, other = [await actions.create_or_find_object("SoftwareProject", f"repo:{p}", "test")
+                       for p in ("Shed", "shed-new", "barn")]
+    note = await _mint_bare(actions, "GateWidget")
+    await capture.derive_or_abstain(actions, note, "in_repo", [old, other], "test")
+    await actions.merge_objects(new, old, "a new name", "test")
+    out = await capture.retry_ambiguous_abstentions(
+        actions, actor="retrier", dry_run=False, because="a test")
+    assert (out["scanned"], out["to_mint"]) == (0, 0)
+    assert await actions.pool.fetchval("SELECT count(*) FROM links WHERE from_id=$1", note) == 0
+    again = await capture.derive_or_abstain(actions, note, "in_repo", [new, other], "test")
+    assert again["abstained"] and again["unchanged"]          # the same two under today's names
+    # once the other is really gone, the new name is the one that is left
+    await actions.set_status(other, "retired", "torn down", "test")
+    out = await capture.retry_ambiguous_abstentions(
+        actions, actor="retrier", dry_run=False, because="a test")
+    assert [r["to"] for r in out["plan"]] == [str(new)]
+
+
+async def test_two_names_of_one_project_are_one_candidate(actions: Actions) -> None:
+    from src.orchestrator.agents import lineage_works_in, lineage_works_in_at
+
+    now = datetime.now(UTC)
+    old, new = [await actions.create_or_find_object("SoftwareProject", f"repo:{p}", "test")
+                for p in ("Shed", "shed-new")]
+    for who, where in (("agent:aa00bb11", old), ("agent:aa00bb11-ii", new)):
+        agent = await actions.create_or_find_object("Agent", who, "test")
+        await actions.create_link(agent, where, "works_in", "test", now, 0.9,
+                                  evidence_class="self_declared")
+    assert (await lineage_works_in(actions.pool, "agent:aa00bb11-iii"))["resolved"] is None
+    await actions.merge_objects(new, old, "a new name", "test")
+    for got in (await lineage_works_in(actions.pool, "agent:aa00bb11-iii"),
+                await lineage_works_in_at(actions.pool, "agent:aa00bb11", datetime.now(UTC))):
+        assert (got["resolved"], got["candidate_ids"]) == ("shed-new", [new])
+    note = await _mint_bare(actions, "GateWidget")
+    got = await capture.derive_or_abstain(actions, note, "in_repo", [old, new], "test")
+    assert got["minted"] and got["to"] == new

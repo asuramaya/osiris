@@ -23,6 +23,7 @@ named on this page come with the full list.
 **`record_decision`**, when something is decided or turned down:
 
 - `rationale` says why; `kind` is `ruling`, `reset`, `override`, `rejection` or `choice`.
+  A ruling is what the person said; left out, it is a `choice`.
 - `grounds=["ref:<slug>"]` names what it rests on.
 - `supersedes="decision:<id>"` replaces an older decision, which stays readable.
 - `resolves=["thread:<id>"]` closes the questions it answers.

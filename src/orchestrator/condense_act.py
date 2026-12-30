@@ -14,12 +14,20 @@ cover the work, or it took longer than SAVE_WAIT), the act stops at phase "unsav
 the person may condense anyway (`go_on`), or leave it. Nothing is condensed without a hand-over
 unless the person says so.
 
+A person may also ask to condense an agent in the middle of a very long turn (`cut=True`, only the
+button asks). The turn is then stopped at the next free moment (no call open, nothing running for
+the agent, `turn_cut.py`), the agent is woken in the same session with the same settings and writes
+its hand-over, is condensed, and is told to go on. If its hand-over does not come it is not
+condensed: it is told to go on and the page says so. Whatever was stopped is stopped by its own id,
+and a session is never started a second time while it is alive (that would make a copy).
+
 The state of an act is one small file for each session (`~/.local/state/osiris/condense-acts`), so
 the page and a restart of the console both see it; the work itself runs as one background task for
 each session in this process."""
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import logging
 import os
@@ -28,7 +36,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from src.orchestrator import harness_process
+from src.orchestrator import harness_process, turn_cut
 
 _log = logging.getLogger(__name__)
 
@@ -44,8 +52,25 @@ WORDS_SAVING = (
     "what is left and what to avoid, and make it the last thing you do in this turn. It is "
     "condensed right after.")
 
+FREE_WAIT = turn_cut.FREE_WAIT
+BACK_WAIT = 90.0            # how long a stopped agent may take to be running again
+MODE_SETTLE = 2.0           # after it runs again: how long the program has to write its mode down
+WORDS_GO_ON = (
+    "Your memory was condensed in the middle of your work. Go on where you left off: your "
+    "hand-over and the summary tell you where you were, and the folder has what you did. Look at "
+    "it before you trust your memory of it.")
+WORDS_GO_ON_PLAIN = (
+    "Your turn was stopped to condense your memory, and that did not happen. Go on where you left "
+    "off.")
+
 WAITING, SAVING, UNSAVED, CONDENSING = "waiting", "saving", "unsaved", "condensing"
+FREEING, STOPPING, WAKING, MISSED = "freeing", "stopping", "waking", "missed"
+STOPPED = " It is stopped: start it from Home."
 SAYS = {
+    WAKING: "Waking it to write its hand-over.",
+    FREEING: "Waiting for a moment with nothing running to stop its turn at.",
+    STOPPING: "Stopping its turn, then asking for its hand-over.",
+    MISSED: "No free moment came, so nothing was stopped.",
     WAITING: "Condensing waits for this turn to end.",
     SAVING: "Saving what it knows.",
     UNSAVED: "It did not write its hand-over.",
@@ -105,7 +130,15 @@ def covered(transcript: str | None) -> bool:
 def _turn_over(row: dict[str, Any] | None) -> bool:
     from src.orchestrator import agent_acts
 
-    return row is not None and agent_acts._alive(row) and not agent_acts._busy(row)
+    if row is None or not agent_acts._alive(row):
+        return False
+    if not agent_acts._busy(row):
+        return True
+    # The list says "busy" for an agent that holds a standing watch even when its turn is over
+    # (seen on a real session: its own record said done and idle). Its own record is asked then:
+    # idle, and nothing but watches running.
+    state = turn_cut.state_of(str(row.get("id") or ""))
+    return bool(state and state.get("tempo") == "idle" and not turn_cut.running_now(state))
 
 
 async def _row(session: str, list_sessions: Any) -> dict[str, Any] | None:
@@ -126,6 +159,10 @@ async def _wait_turn(session: str, list_sessions: Any, limit: float) -> dict[str
             return row
         await asyncio.sleep(POLL)
     return None
+
+
+def _forget(session: str, _task: Any) -> None:
+    _TASKS.pop(session, None)
 
 
 def _transcript(session: str) -> str | None:
@@ -230,6 +267,296 @@ async def _condense(
     _write(session, {**base, "phase": CONDENSING, "condensing_at": datetime.now(UTC).isoformat()})
 
 
+# ── condensing in the middle of a very long turn ──
+
+def _effort_of(session: str, row: dict[str, Any] | None) -> str | None:
+    from src.orchestrator import harness_panel
+
+    state = turn_cut.state_of(session)
+    if state is None:
+        return None
+    try:
+        got = harness_panel.read(state, row).get("effort")
+    except Exception:  # noqa: BLE001 - not readable is not known
+        return None
+    return str(got) if got else None
+
+
+async def _wait_free(session: str, list_sessions: Any, limit: float) -> tuple[str, str]:
+    """Wait for a free moment: ("free", ""), ("over", "") when the turn ended by itself,
+    ("gone", "") when the session went away, or ("none", why) when `limit` ran out."""
+    end = time.monotonic() + limit
+    why = ""
+    while True:
+        row = await _row(session, list_sessions)
+        if row is None:
+            return "gone", ""
+        if _turn_over(row):
+            return "over", ""
+        free, why = await asyncio.to_thread(turn_cut.free_moment, session)
+        if free:
+            return "free", ""
+        if time.monotonic() >= end:
+            return "none", why
+        await asyncio.sleep(POLL)
+
+
+def _gap(session: str, row: dict[str, Any] | None, before: dict[str, Any]) -> str | None:
+    return turn_cut.truth_gap(turn_cut.state_of(session), row, before)
+
+
+async def _wait_state(session: str, list_sessions: Any, limit: float, alive: bool) -> bool:
+    """Wait until the session is alive (or, with `alive` False, not alive any more)."""
+    from src.orchestrator import agent_acts
+
+    end = time.monotonic() + limit
+    while time.monotonic() < end:
+        row = await _row(session, list_sessions)
+        if (row is not None and agent_acts._alive(row)) == alive:
+            return True
+        await asyncio.sleep(1.0)
+    return False
+
+
+async def _run_cut(
+    pool: Any, session: str, keep: str, by: str, list_sessions: Any, adapter: Any,
+    save_wait: float, turn_wait: float, free_wait: float, *, since: str | None = None,
+    prior: str | None = None, watches: list[str] | None = None, mode_was: str | None = None,
+) -> None:
+    """The act for an agent in the middle of a turn. `prior` is the phase a restarted console found
+    in the file: only a stop that was written down is followed by a start (an agent somebody
+    else stopped is not started)."""
+    from src.orchestrator import agent_acts, wake_periods
+
+    base: dict[str, Any] = {"since": since or datetime.now(UTC).isoformat(), "by": by,
+                            "keep": keep, "cut": True,
+                            "watches": watches if watches is not None else turn_cut.watches_of(
+                                turn_cut.state_of(session)),
+                            "mode_was": mode_was or turn_cut.chat_mode(
+                                turn_cut.state_of(session), None)}
+    try:
+        row = await _row(session, list_sessions)
+        if row is None:
+            _write(session, None)
+            return
+        sid = str(row.get("sessionId") or session)
+        before = turn_cut.options_of(turn_cut.state_of(session))
+        if before is None:
+            _write(session, {**base, "phase": MISSED, "why": "Its settings (model, permission mode "
+                             "and folder) cannot be read, so nothing was stopped."})
+            return
+        effort = await asyncio.to_thread(_effort_of, session, row)
+        if prior == SAVING:
+            size = _size(session)
+        elif prior == WAKING and agent_acts._alive(row):    # woken, and the console went
+            if _turn_over(row) and not await asyncio.to_thread(covered, _transcript(session)):
+                await adapter.say(session_id=sid, text=WORDS_SAVING)
+            _write(session, {**base, "phase": SAVING})
+            await _saved_then_condense(pool, session, sid, keep, base, effort, list_sessions,
+                                       adapter, save_wait, _size(session), agent_acts, wake_periods)
+            return
+        else:
+            if agent_acts._alive(row):
+                if not _turn_over(row) and prior in (None, FREEING, STOPPING, WAITING):
+                    gap = await asyncio.to_thread(_gap, session, row, before)
+                    if gap:
+                        _write(session, {**base, "phase": MISSED, "why": f"{gap} Nothing was "
+                                         "stopped."})
+                        return
+                if not _turn_over(row):
+                    _write(session, {**base, "phase": FREEING})
+                    got, why = await _wait_free(session, list_sessions, free_wait)
+                    if got == "gone":
+                        _write(session, None)
+                        return
+                    if got == "none":
+                        _write(session, {**base, "phase": MISSED,
+                                         "why": f"{why} It was tried for "
+                                                f"{int(free_wait // 60)} minutes."})
+                        return
+                    if got == "over":       # its turn ended by itself: the ordinary act
+                        _write(session, {k: v for k, v in base.items() if k != "cut"})
+                        await _run(pool, session, keep, by, list_sessions, adapter, save_wait,
+                                   turn_wait, since=str(base["since"]))
+                        return
+                    gap = await asyncio.to_thread(_gap, session, row, before)
+                    if gap:                 # it changed while a free moment was waited for
+                        _write(session, {**base, "phase": MISSED, "why": f"{gap} Nothing was "
+                                         "stopped."})
+                        return
+                    _write(session, {**base, "phase": STOPPING})
+                    stopped = await adapter.stop(session_id=sid)
+                    if not stopped.get("stopped") or not await _wait_state(
+                            session, list_sessions, BACK_WAIT, alive=False):
+                        _write(session, {**base, "phase": MISSED, "why": "It could not be stopped, "
+                                         "so it was left as it was."})
+                        return
+                else:                       # between turns already: the ordinary act
+                    _write(session, {k: v for k, v in base.items() if k != "cut"})
+                    await _run(pool, session, keep, by, list_sessions, adapter, save_wait,
+                               turn_wait, since=str(base["since"]))
+                    return
+            elif prior not in (STOPPING, WAKING):   # not running, and not stopped by this act
+                _write(session, None)
+                return
+            await _bring_back(pool, session, sid, keep, base, before, effort, list_sessions,
+                              adapter, save_wait, agent_acts, wake_periods)
+            return
+        await _saved_then_condense(pool, session, sid, keep, base, effort, list_sessions, adapter,
+                                   save_wait, size, agent_acts, wake_periods)
+    except asyncio.CancelledError:
+        raise
+    except Exception:  # noqa: BLE001 - an act that broke says so, never hangs the page
+        _log.warning("condensing in a turn failed for %s", session, exc_info=True)
+        try:
+            row = await _row(session, list_sessions)
+            down = row is not None and not agent_acts._alive(row)
+        except Exception:  # noqa: BLE001 - not known is said as stopped, the safe reading
+            down = True
+        _write(session, {**base, "phase": UNSAVED, "why": "Something went wrong on the way."
+                         + (STOPPED if down else "")})
+    finally:
+        _TASKS.pop(session[:8], None)
+
+
+async def _bring_back(
+    pool: Any, session: str, sid: str, keep: str, base: dict[str, Any], before: dict[str, Any],
+    effort: str | None, list_sessions: Any, adapter: Any, save_wait: float, agent_acts: Any,
+    wake_periods: Any,
+) -> None:
+    """The agent is stopped: read the end of its file again, wake it in the same session with the
+    same settings and ask for the hand-over (or, where one covers its work, for the condensing)."""
+    from src.orchestrator import transcript_cut
+
+    path = _transcript(session)
+    seen = await asyncio.to_thread(transcript_cut.scan_end, Path(path)) if path else None
+    if seen is None:
+        _write(session, {**base, "phase": UNSAVED, "why": "Its chat could not be read after the "
+                         "stop, so it was not started again." + STOPPED})
+        return
+    await asyncio.to_thread(turn_cut.keep_mark, session, seen["last_free"])
+    words = WORDS_SAVING + turn_cut.loose_words(seen["open"]) + turn_cut.watch_words(
+        base.get("watches") or [])
+    if not seen["open"] and await asyncio.to_thread(covered, path):
+        words = ("/compact " + keep).strip()        # the watches are named when it goes on
+    row = await _row(session, list_sessions)
+    if row is not None and agent_acts._alive(row):      # two bodies on one chat is never made
+        _write(session, {**base, "phase": UNSAVED, "why": "It is running again already, so it "
+                         "was not started a second time."})
+        return
+    _write(session, {**base, "phase": WAKING})
+    try:
+        await adapter.resume(repo=before["folder"], session_id=sid, prompt=words)
+    except Exception:  # noqa: BLE001 - the program said no: it is stopped, and that is said
+        _log.warning("waking %s failed", session, exc_info=True)
+        _write(session, {**base, "phase": UNSAVED, "why": "Claude Code did not start it again, "
+                         "so its hand-over was not written." + STOPPED})
+        return
+    if not await _wait_state(session, list_sessions, BACK_WAIT, alive=True):
+        _write(session, {**base, "phase": UNSAVED, "why": "It did not start again, so its "
+                         "hand-over was not written." + STOPPED})
+        return
+    wrong = turn_cut.kept(before, turn_cut.options_of(turn_cut.state_of(session)))
+    if not wrong:
+        wrong = await _mode_after(session, list_sessions, str(base.get("mode_was") or ""))
+    if wrong:
+        await adapter.stop(session_id=sid)
+        _write(session, {**base, "phase": UNSAVED, "why": f"{wrong} It was stopped again, "
+                         "and nothing was condensed." + STOPPED})
+        return
+    if words.startswith("/compact"):
+        await _after_asking(pool, session, sid, base, effort, list_sessions, adapter,
+                            agent_acts, wake_periods, asked_condense=True)
+        return
+    _write(session, {**base, "phase": SAVING})
+    await _saved_then_condense(pool, session, sid, keep, base, effort, list_sessions, adapter,
+                               save_wait, _size(session), agent_acts, wake_periods)
+
+
+async def _mode_after(session: str, list_sessions: Any, was: str) -> str | None:
+    """None when the chat is in a mode that is not looser than it was in before the stop (the
+    program writes it into the chat when it starts again, so it is waited for a little); else
+    why not, in words."""
+    await asyncio.sleep(MODE_SETTLE)
+    for _ in range(20):
+        row = await _row(session, list_sessions)
+        now = turn_cut.chat_mode(turn_cut.state_of(session), row)
+        if now is not None and was:
+            return "It came back in a looser permission mode." if turn_cut.looser(was, now) else (
+                None if now == was else "It came back in another permission mode.")
+        await asyncio.sleep(1.0)
+    return "Its permission mode cannot be read after the restart."
+
+
+async def _saved_then_condense(
+    pool: Any, session: str, sid: str, keep: str, base: dict[str, Any], effort: str | None,
+    list_sessions: Any, adapter: Any, save_wait: float, size: int, agent_acts: Any,
+    wake_periods: Any,
+) -> None:
+    saved = await _wait_saved(session, list_sessions, save_wait, size)
+    if saved is None:
+        return
+    if not saved:           # no hand-over: it is not condensed, it goes on
+        told = await adapter.say(session_id=sid, text=WORDS_GO_ON_PLAIN + turn_cut.watch_words(
+            base.get("watches") or []))
+        _write(session, {**base, "phase": UNSAVED, "why": (
+            "It was told to go on, and it was not condensed." if told.get("said")
+            else "It could not be told to go on: say it yourself.")})
+        return
+    await _after_asking(pool, session, sid, base, effort, list_sessions, adapter,
+                        agent_acts, wake_periods, keep=keep)
+
+
+async def _after_asking(
+    pool: Any, session: str, sid: str, base: dict[str, Any], effort: str | None,
+    list_sessions: Any, adapter: Any, agent_acts: Any, wake_periods: Any, *, keep: str = "",
+    asked_condense: bool = False,
+) -> None:
+    """The hand-over is there: restore how hard it thinks if the restart lost it, ask for the
+    condensing (unless it was asked for with the wake-up), then wait for it and say go on."""
+    row = await _row(session, list_sessions)
+    now = await asyncio.to_thread(_effort_of, session, row)
+    if effort and now != effort and adapter.effort_levels() and effort in adapter.effort_levels():
+        await adapter.set_effort(session_id=sid, level=effort)
+    if asked_condense:
+        seat = await agent_acts._seat_of(pool, session)
+        if seat is not None:
+            await wake_periods.hold(pool, seat)
+        _write(session, {**base, "phase": CONDENSING,
+                         "condensing_at": datetime.now(UTC).isoformat()})
+    else:
+        await _condense(pool, session, sid, keep, base, adapter, agent_acts, wake_periods)
+        if (read(session) or {}).get("phase") != CONDENSING:
+            return
+    await _go_on_after(session, sid, list_sessions, adapter)
+
+
+async def _go_on_after(session: str, sid: str, list_sessions: Any, adapter: Any) -> None:
+    """Wait for the condensing to be over (a boundary in the file and the turn over), then tell the
+    agent to go on, and let the line go."""
+    from src.orchestrator import condensing
+
+    act = read(session) or {}
+    asked = _when(act.get("condensing_at") or act.get("since")) or datetime.now(UTC)
+    end = time.monotonic() + condensing.LIMIT.total_seconds()
+    while time.monotonic() < end:
+        await asyncio.sleep(POLL)
+        row = await _row(session, list_sessions)
+        if row is None:
+            _write(session, None)
+            return
+        if _turn_over(row) and await asyncio.to_thread(_boundary_after, session, asked):
+            told = await adapter.say(session_id=sid, text=WORDS_GO_ON + turn_cut.watch_words(
+                act.get("watches") or []))
+            if told.get("said"):
+                _write(session, None)
+            else:
+                _write(session, {**act, "phase": UNSAVED, "why": "It is condensed, but it could "
+                                 "not be told to go on: say it yourself."})
+            return
+    _write(session, {**act, "phase": UNSAVED, "why": "The condensing did not finish in time."})
+
+
 def mark_condensing(session: str, by: str = "osiris", keep: str = "") -> None:
     """The condensing was asked for by something other than the button (Osiris's own, at its
     point, after the hand-over): the same line, by whom."""
@@ -241,9 +568,12 @@ def mark_condensing(session: str, by: str = "osiris", keep: str = "") -> None:
 async def start(
     pool: Any, session: str, keep: str = "", *, by: str = "you", list_sessions: Any = None,
     adapter: Any = None, save_wait: float = SAVE_WAIT, turn_wait: float = TURN_WAIT,
+    cut: bool = False, free_wait: float = FREE_WAIT,
 ) -> dict[str, Any]:
     """Take the request and begin the act: {ok, detail}. A running turn is not a refusal: the act
-    waits for it. Refused in words when the agent is not running or an act is already going."""
+    waits for it, or with `cut` (the button) stops it at a free moment and goes on after the
+    condensing. Refused in words when the agent is not running, an act is already going, or, with
+    `cut`, its settings cannot be read."""
     from src.orchestrator import agent_acts
 
     adapter = adapter or harness_process.ClaudeAdapter()
@@ -258,12 +588,32 @@ async def start(
     running = session[:8] in _TASKS and not _TASKS[session[:8]].done()
     if running or (mine and mine.get("phase") == CONDENSING and not _stale(mine)):
         return {"ok": False, "detail": f"{who} is being condensed already: {line(mine)}"}
+    in_turn = agent_acts._alive(row) and not _turn_over(row)
+    cutting = cut and in_turn
+    if cutting and turn_cut.options_of(turn_cut.state_of(session)) is None:
+        return {"ok": False, "detail": f"{who}'s settings (model, permission mode and folder) "
+                                       "cannot be read, so nothing was started."}
+    if cutting:
+        gap = await asyncio.to_thread(
+            turn_cut.truth_gap, turn_cut.state_of(session), row,
+            turn_cut.options_of(turn_cut.state_of(session)) or {})
+        if gap:
+            return {"ok": False, "detail": f"{gap} Nothing was started: change it back "
+                                           "first, or condense when its turn ends."}
     # a file with no task behind it (the console restarted) is not an act that is going on
-    task = asyncio.create_task(_run(pool, session, keep, by, list_sessions, adapter,
-                                    save_wait, turn_wait))
+    if cutting:
+        task = asyncio.create_task(_run_cut(pool, session, keep, by, list_sessions, adapter,
+                                            save_wait, turn_wait, free_wait))
+    else:
+        task = asyncio.create_task(_run(pool, session, keep, by, list_sessions, adapter,
+                                        save_wait, turn_wait))
     _TASKS[session[:8]] = task
     await agent_acts._record(pool, "condense", session, row, True, "asked to save and condense")
-    if agent_acts._busy(row):
+    if cutting:
+        said = (f"{who} is in a turn. It is stopped at the next free moment (nothing running, "
+                f"for up to {int(free_wait // 60)} minutes), writes its hand-over, is condensed "
+                "and goes on.")
+    elif in_turn:
         said = (f"{who} is in a turn. It writes its hand-over if it needs one and is condensed "
                 "when the turn ends.")
     elif await asyncio.to_thread(covered, _transcript(session)):
@@ -353,6 +703,8 @@ def end_if_over(session: str, condensing_now: bool) -> None:
     over: the conversation's file holds a compact_boundary newer than the moment condensing was
     ASKED for, or the program's own limit (`condensing.LIMIT`) has passed since."""
     act = read(session)
+    if act and act.get("cut") and session[:8] in _TASKS:        # its own task ends it, after it
+        return                                                  # has told the agent to go on
     if act and act.get("phase") == CONDENSING and not condensing_now:
         asked = _when(act.get("condensing_at") or act.get("since"))
         if asked is None or _stale(act) or _boundary_after(session, asked):
@@ -375,16 +727,35 @@ async def resume_all(
     for path in files:
         session = path.stem
         act = read(session)
-        if not act or act.get("phase") not in (WAITING, SAVING) or session in _TASKS:
+        if (not act or session in _TASKS or act.get("phase") not in (
+                WAITING, SAVING, FREEING, STOPPING, WAKING, CONDENSING)):
+            continue
+        if act["phase"] == CONDENSING and not (act.get("cut") and not _stale(act)):
             continue
         began = _when(act.get("since"))
         if began is None or (datetime.now(UTC) - began).total_seconds() > turn_wait + save_wait:
             _write(session, {**act, "phase": UNSAVED, "why": "The console was restarted on the "
                              "way, and too much time has passed to go on."})
             continue
-        task = asyncio.create_task(_run(
-            pool, session, str(act.get("keep") or ""), str(act.get("by") or "you"), list_sessions,
-            adapter, save_wait, turn_wait, since=str(act["since"]), asked=act["phase"] == SAVING))
+        if act["phase"] == CONDENSING:      # a cut act: go on once its condensing is over
+            row = await _row(session, list_sessions)
+            if row is None:
+                _write(session, None)
+                continue
+            task = asyncio.create_task(_go_on_after(
+                session, str(row.get("sessionId") or session), list_sessions, adapter))
+            task.add_done_callback(functools.partial(_forget, session))
+        elif act.get("cut"):
+            task = asyncio.create_task(_run_cut(
+                pool, session, str(act.get("keep") or ""), str(act.get("by") or "you"),
+                list_sessions, adapter, save_wait, turn_wait, FREE_WAIT, since=str(act["since"]),
+                prior=str(act["phase"]), watches=list(act.get("watches") or []),
+                mode_was=str(act.get("mode_was") or "") or None))
+        else:
+            task = asyncio.create_task(_run(
+                pool, session, str(act.get("keep") or ""), str(act.get("by") or "you"),
+                list_sessions, adapter, save_wait, turn_wait, since=str(act["since"]),
+                asked=act["phase"] == SAVING))
         _TASKS[session] = task
         taken += 1
     return taken

@@ -128,14 +128,15 @@ def test_backup_status_on_a_small_install_answers_what_setup_answers(
 
 
 @pytest.mark.parametrize(("small", "terminal", "said", "kind"), [
-    (True, True, None, "ruling"), (True, False, None, "choice"),
-    (False, True, None, "ruling"), (False, False, None, "ruling"),
+    (True, True, None, "ruling"), (True, False, None, None),
+    (False, True, None, "ruling"), (False, False, None, None),
     (True, False, "ruling", "ruling"), (True, True, "choice", "choice")])
 def test_a_decision_without_a_kind_is_a_ruling_only_when_a_person_types_it(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, small: bool, terminal: bool,
-        said: str | None, kind: str) -> None:
-    """An agent's own choice must not be recorded as the person's word on a small install;
-    the full install keeps its default, and a kind that was named always stands."""
+        said: str | None, kind: str | None) -> None:
+    """An agent's own choice must not be recorded as the person's word, on any install: without a
+    person at the terminal the kind stays open, and record_decision files a choice. A kind that
+    was named always stands."""
     _home(tmp_path, monkeypatch, {"worker": False} if small else None)
     monkeypatch.setattr("sys.stdin.isatty", lambda: terminal, raising=False)
     got: dict[str, object] = {}

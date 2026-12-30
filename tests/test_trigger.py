@@ -3940,16 +3940,17 @@ async def test_dispatch_dm_never_injects_an_explicitly_attended_seat(actions: Ac
     assert d["mode"] == "queued-human" and "a person works with" in d["detail"]
 
 
-async def test_dispatch_dm_no_longer_infers_attendance_from_managing_someone(
-    actions: Actions,
+@pytest.mark.parametrize("name", ["Ada", "Bo"])
+async def test_dispatch_dm_infers_attendance_neither_from_managing_someone_nor_from_a_name(
+    actions: Actions, name: str,
 ) -> None:
     """THE REGRESSION THIS THREAD FIXES: a seat that merely
     a test seat (one flip-test's mints, another's pilot workers) must NOT be
     silently reclassified as human-attended just because managed_by points at it. With no
-    `attended` stamp and a non-matching handle, dispatch proceeds normally (never
+    `attended` stamp, whatever it is called, dispatch proceeds normally (never
     queued-human): the old proxy would have wrongly queued this and starved the push lane."""
     await _managed_pair(actions, worker_agent="agent:sender", manager_agent="agent:abcd1234",
-                        manager_handle="Imhotep")
+                        manager_handle=name)
 
     async def _spawn(repo: str, prompt: str, **kw: Any) -> None:
         return None
@@ -3959,26 +3960,6 @@ async def test_dispatch_dm_no_longer_infers_attendance_from_managing_someone(
                           sender="agent:sender", settings=_settings(enabled=True),
                           spawn=_spawn, windows=_no_windows)
     assert d["mode"] != "queued-human"
-
-
-async def test_dispatch_dm_falls_back_closed_for_thoths_own_unstamped_seat(
-    actions: Actions,
-) -> None:
-    """The rollout belt: a seat with NO explicit attended stamp yet still falls
-    back to human-attended if, and only if, its handle is that specific one's, so the one seat that
-    actually IS operator-driven never starts being injected just because nobody has stamped
-    it yet. Everyone else defaults OPEN (the prior test)."""
-    await _managed_pair(actions, worker_agent="agent:sender", manager_agent="agent:abcd1234",
-                        manager_handle="Thoth")
-
-    async def _boom(*a: Any, **kw: Any) -> Any:
-        raise AssertionError("thoth's own seat must never be injected while unstamped")
-
-    msg_id = await _dm_to_owner(actions)
-    d = await dispatch_dm(actions.pool, addressee="agent:abcd1234", msg_id=msg_id,
-                          sender="agent:sender", settings=_settings(enabled=True),
-                          spawn=_boom, nudge=_boom, poke=_boom, windows=_no_windows)
-    assert d["mode"] == "queued-human"
 
 
 async def test_wake_refuses_an_unseated_caller(actions: Actions) -> None:

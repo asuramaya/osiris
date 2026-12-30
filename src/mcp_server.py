@@ -237,7 +237,7 @@ def _action_const(name: str) -> dict[str, Any]:
     return {"type": "string", "const": name}
 
 
-def _handoff_marked(kind: str, flagged: bool) -> bool:
+def _handoff_marked(kind: str | None, flagged: bool) -> bool:
     """Does this decision carry the handoff marker? Yes when flagged, and, in the small profile,
     whenever its kind is 'handoff': one way to write one, in record_decision and in settle."""
     return flagged or (kind == "handoff" and mcp.profile == "core")
@@ -9831,7 +9831,7 @@ def _slim_prior_art(prior: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 @mcp.tool()
 async def record_decision(
-    summary: str, kind: str = "ruling", rationale: str | None = None,
+    summary: str, kind: str | None = None, rationale: str | None = None,
     repo: str | None = None, grounds: list[str] | None = None,
     protocol: str | None = None, supersedes: str | None = None,
     resolves: str | list[str] | None = None,
@@ -9847,22 +9847,22 @@ async def record_decision(
     subagent_type: str | None = None, session_anchor: str | None = None,
     ctx: Context | None = None,
 ) -> dict[str, Any]:
-    """Write a decision (ruling, reset, override, rejection, choice) so its why lasts. `rationale`
-is
-the reasoning, `repo` the project, `grounds` the refs it rests on, `protocol` how to rerun it;
+    """Write a decision so its why lasts. `kind`: ruling (only what the person said), reset,
+override, rejection, choice (yours; also when left out). `rationale` is the
+reasoning, `repo` the project, `grounds` the refs it rests on, `protocol` how to rerun it;
 `headline` for a handoff: one plain sentence, up to 110 letters, no ids.
 Links (UUID, canonical or short id only, never free text; in a list each ref is resolved alone
-and a miss is reported, a single string that matches nothing fails the call): supersedes
+and a miss is reported, a single string without a match fails): supersedes
 (replace an earlier decision), resolves (close Threads this settles), obsoletes (kill a
 Superstition), confirms / refutes (a Practice), implements, rediscovers, narrows, cites,
 bears_on (an open Thread, not closing it), asked_by (the mail number it answers).
-`ack_prior_art=True` records that you saw a prior_art_flag and still went on.
+`ack_prior_art=True`: you saw a prior_art_flag and still went on.
 `unlinked_because` is the reason for a decision with no other link. `operator_authorized=True`
 only when this is the operator's own ruling: it makes a ruled_by link to the operator.
 `content_landed` reads your rationale/protocol back; if false, see content_landed_note and
 amend_decision.
-Any error, drop or timeout is safe to retry with the same `summary`: it reuses the same
-decision (`reused_existing_decision`). More: consult_canon('record_decision').
+After an error, retry with the same `summary` (`reused_existing_decision`).
+More: consult_canon('record_decision').
 """
     try:
         headline = headlines.checked(headline)
@@ -10124,6 +10124,7 @@ decision (`reused_existing_decision`). More: consult_canon('record_decision').
         )
     except ValueError as e:  # e.g. a path-shaped repo: refuse clean, no traceback
         return {"error": str(e)}
+    kind = await capture.decision_kind(pool, d)
     await headlines.put(Actions(pool), d, headline, actor)
     await provenance.stamp_possible_upstream(Actions(pool), written_object_id=d, source_id=actor)
     if _handoff_marked(kind, False):
@@ -12411,7 +12412,7 @@ practice(record|amend) call closes it too. More: consult_canon('settle').
         repo_defaulted = _rd["repo_defaulted"]
         lost: list[str] = []
         try:
-            kind_given = item.pop("kind", "ruling")
+            kind_given = item.pop("kind", None)
             is_handoff = _handoff_marked(kind_given, is_handoff)
             if set(item) - {"rationale", "resolves", "unlinked_because"}:
                 # supersedes, grounds, cites...: the tool's own strict lookups, not a copy

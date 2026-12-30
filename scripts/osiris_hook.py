@@ -1800,7 +1800,7 @@ def _mint_machine_handoff(hook: dict[str, Any], boxes: dict[str, Any],
         f"{git_status.strip() if git_status.strip() else '(clean, or unavailable)'}"
     )
     decisions = json.dumps([{
-        "summary": summary, "kind": "ruling", "rationale": rationale,
+        "summary": summary, "kind": "choice", "rationale": rationale,
         "is_handoff": True,
     }])
     import subprocess

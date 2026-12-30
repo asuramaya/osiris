@@ -174,12 +174,14 @@ def test_many_alike_of_one_program_are_one_line_until_it_is_pressed() -> None:
       t.TB.kinds={notes:253,closed:1735,groups:[]}; t.TB.kindsFor=''; const off=t.tbScope(null), said=t.tbNotesHtml(); t.TB.also={closed:true}; const shown=t.tbNotesHtml(), on=t.tbScope(null);
       t.TB.q='roof'; const words=t.tbNotesHtml(); t.TB.q=''; t.TB.kinds={groups:[]};
       process.stdout.write(JSON.stringify({ids:one.map(r=>r.id),alike:one[0].alike,html,all,two:t.tbAlike(rows.slice(0,3)).length,said,shown,none:t.tbNotesHtml(),words,scope:[off.closed,off.programs,on.closed,on.programs],hit:t.tbRowHtml({id:'8',type:'Thread',title:'Done',closed:true}),
-        plain:t.tbRowHtml({id:'9',type:'Agent',title:'An agent without a name',says:'<i>'})}));""")
+        plain:t.tbRowHtml({id:'9',type:'Agent',title:'An agent without a name',says:'<i>'}),
+        lesson:[{for_all:true},{project:'shed'},{}].map(x=>/tb-pj"[^>]*>([^<]*)</.exec(t.tbRowHtml({id:'8',type:'Practice',title:'A lesson',...x}))[1])}));""")
     assert got["ids"] == ["1", "2", "5"] and got["alike"] == 3 and got["all"] == 5 and got["two"] == 3
     assert "Landing check: 3 notes alike" in got["html"] and "data-story" not in got["html"] and 'data-tb="alike"' in got["html"]
     assert "1,735 closed work" in got["said"] and "253 notes of programs" in got["said"] and got["said"].count('aria-pressed="false"') == 2
     assert got["shown"].count('aria-pressed="true"') == 1 and got["none"] == got["words"] == "" and got["scope"] == [False, False, True, False]
     assert ">closed</span>" in got["hit"]
+    assert got["lesson"] == ["all projects", "shed", ""]
     assert "&lt;i&gt;" in got["plain"] and "tb-says" in got["plain"]
 
 
@@ -230,17 +232,32 @@ async def test_old_agents_are_placed_where_that_is_certain_and_passers_by_leave_
     status = "SELECT status FROM objects WHERE id=$1"
     assert await pool.fetchval(status, loose["agent:bbbb0001"]) == "retired"
     assert {r["canonical"] for r in await na.plan(pool, tmp_path)} == {"agent:bbbb0003", "agent:bbbb0004"}      # the second time only what is kept
-    nothing = {"helpers": 0, "place": 0, "pass": 0}
+    nothing = {"helpers": 0, "place": 0, "pass": 0, "stay": 0}
     assert await na.undo(a, "another") == nothing
-    assert await na.undo(a, "one") == {"helpers": 2, "place": 3, "pass": 2} and await na.undo(a, "one") == nothing
+    assert await na.undo(a, "one") == {"helpers": 2, "place": 3, "pass": 2, "stay": 0} and await na.undo(a, "one") == nothing
     # all of it is as it was, also in what the counts say, and it can be done once more
     assert not set(loose.values()) & (await projects_of(pool)).keys()
     again = await na.plan(pool, tmp_path)
     assert {r["canonical"]: (r["verdict"], r["project"]) for r in again} == got
     assert await na.carry_out(a, again, "two") == {"helpers": 2, "place": 3, "pass": 2}
     assert (await projects_of(pool))[loose["agent:bbbb0002"]] == shed
-    assert await na.undo(a, "two") == {"helpers": 2, "place": 3, "pass": 2}
+    assert await na.undo(a, "two") == {"helpers": 2, "place": 3, "pass": 2, "stay": 0}
     assert await pool.fetchval(status, loose["agent:bbbb0001"]) == "active"
+
+
+async def test_a_run_that_stopped_and_was_run_again_is_taken_back_whole_and_says_who_stays(actions: Actions, tmp_path: Path) -> None:
+    a, pool = actions, actions.pool
+    shed = await a.create_or_find_object("SoftwareProject", "repo:shed", "test")
+    await a.create_link(await _agent(a, "agent:aaaa0001"), shed, "works_in", "agent:aaaa0001", NOW, 0.9, evidence_class="self_declared")
+    h1, h2, before = [await _agent(a, f"agent:h{i}", is_sidechain=True, session="aaaa0001") for i in (1, 2, 3)]
+    await a.create_link(before, shed, "works_in", "fleet-observer", NOW, 0.6, evidence_class="direct_observation")
+    # the first run stops when the links stand; the second finds nobody left to place
+    assert await link_helpers_to_their_agents(a, source=f"{na.ACTOR}:one") == 3
+    assert await na.carry_out(a, await na.plan(pool, tmp_path), "one") == {"helpers": 0, "place": 0, "pass": 0}
+    assert (await projects_of(pool, [h1, h2])) == {h1: shed, h2: shed}
+    await a.create_link(h2, shed, "works_in", "fleet-observer", datetime.now(UTC), 0.6, evidence_class="direct_observation")
+    assert await na.undo(a, "one") == {"helpers": 3, "place": 0, "pass": 0, "stay": 1}
+    assert await projects_of(pool, [h1, h2, before]) == {h2: shed, before: shed}
 
 
 @pytest.mark.parametrize("words", [["list", "--apply"], ["undo"]])

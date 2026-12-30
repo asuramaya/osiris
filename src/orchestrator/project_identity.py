@@ -1524,3 +1524,23 @@ async def create_project(
                                   evidence_class=_EC)
     row = await actions.pool.fetchrow("SELECT canonical FROM objects WHERE id=$1", proj)
     return {"canonical": row["canonical"], "created": True, "because": because}
+
+
+async def living(
+    conn_or_pool: asyncpg.Pool | asyncpg.Connection, ids: list[uuid.UUID],
+) -> list[uuid.UUID]:
+    """These objects as they stand today, each once, in their order: one that was merged into
+    another is that other. Whoever counts candidates counts these: two names of one thing are one
+    candidate, and a name that is gone because it was merged has not been ruled out."""
+    now = await resolve_merge_survivors(conn_or_pool, set(ids))
+    return list(dict.fromkeys(now.get(i, i) for i in ids))
+
+
+async def living_projects(
+    pool: asyncpg.Pool, ids: list[uuid.UUID],
+) -> tuple[list[str], list[uuid.UUID]]:
+    """The names and ids of these projects as they stand today (see `living`), by name."""
+    rows = await pool.fetch(
+        "SELECT id, canonical FROM objects WHERE id = ANY($1::uuid[])", await living(pool, ids))
+    named = sorted((r["canonical"].removeprefix("repo:"), r["id"]) for r in rows)
+    return [n for n, _ in named], [i for _, i in named]

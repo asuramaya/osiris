@@ -278,3 +278,29 @@ def test_the_notice_of_a_new_generation_is_known_in_old_and_new_words() -> None:
         assert is_notice("agent:ada", body) and _AUTOMATIC.match(body), body
     plain = "Ada's memory of the roof is good; it goes on as before."
     assert not is_notice("agent:ada", plain) and not _AUTOMATIC.match(plain)
+
+
+async def test_a_practice_without_a_project_is_for_all_of_them_and_misses_none(
+    actions: Actions,
+) -> None:
+    from src.orchestrator.compositions import run_spec
+    from src.orchestrator.global_map import apart, count, picture
+
+    shed = await _repo(actions, "shed")
+    at_home, loose = [await _obj(actions, "Practice", f"practice:{i}", statement=f"Lesson {i}")
+                      for i in (1, 2)]
+    await _link(actions, at_home, shed, "in_repo")
+    lost = await _obj(actions, "Decision", "decision:lost", summary="Nobody said where")
+    got = await count(actions.pool)
+    assert "Practice" not in got.unfiled and len(got.unfiled["Decision"].at) == 1
+    assert len(got.for_all["Practice"].at) == len(got.projects["shed"]["Practice"].at) == 1
+    kinds = picture(got, [])
+    assert "Practice" not in kinds["unfiled"]["kinds"]
+    assert sum(g["n"] for g in kinds["groups"] if "Practice" in g["kinds"]) == 2  # counted whole
+    assert (missing := await apart(actions.pool, upkeep=False)) and lost in missing
+    assert loose not in missing
+    rows = (await run_spec(actions.pool, {"op": "select", "scope": {
+        "types": ["Practice", "Decision"], "context": True, "sort": "made", "limit": 9}}))["items"]
+    said = {r["canonical"]: (r.get("project"), r.get("for_all")) for r in rows}
+    assert said == {"practice:1": ("shed", None), "practice:2": (None, True),
+                    "decision:lost": (None, None)}

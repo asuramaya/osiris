@@ -61,7 +61,7 @@ async def route_more(page: Any) -> None:
         elif bare == "/needs":
             def ask(i: str, who: str, text: str) -> dict[str, Any]:
                 return {"source": "request", "id": i, "title": text, "text": text, "project": "alpha", "who": who, "since": ISO, "headline": None,
-                        "automatic": False, "label": "To decide", "acts": [], "via": "/home/answer", "session": None, "command": None,
+                        "automatic": False, "label": "To decide", "acts": [], "via": "/home/answer", "session": "j2" if who == "Cleo" else None, "command": None,
                         "decide": {"ok": True}}
             await route.fulfill(**ok({"items": [ask("11", "Ada", "Is the lamp in the yard bright enough?"), ask("12", "Bo", "Can I delete the old logs?")],
                                       "count": 2, "needs_you": 2, "made_of": {}, "older_requests": 0, "flags": {}, "put_off": [], "put_off_count": 0}))
@@ -229,6 +229,15 @@ _PEOPLE = [("j1", "Ada", "recipes", "working", 41), ("j2", "Cleo", "recipes", "w
            ("j4", "Dora", "weather-station", "idle", 27), ("j5", "Emil", "weather-station", "idle", 72), ("j6", "Fay", "home-page", "waiting", 35)]
 
 
+def _says(state: str, words: str) -> dict[str, Any]:
+    """The one sentence the server gives for an agent (home.says), as the pictures' made-up people say it."""
+    if state == "working":
+        return {"before": "", "words": words, "at": None, "kind": "works"}
+    if state == "waiting":
+        return {"before": "Asks you:", "words": words, "at": ISO, "kind": "asks"}
+    return {"before": "Last:", "words": "The export is written and its tests pass.", "at": ISO, "kind": "last"}
+
+
 def _step(i: int, name: str, summary: str) -> dict[str, Any]:
     return {"id": f"{i}.0", "kind": "step", "who": "tool", "text": "", "at": ISO, "tool": {"name": name, "summary": summary, "ok": True, "ended": ISO, "detail": "", "view": {"kind": "command", "command": summary, "output": "done"}}}
 
@@ -240,14 +249,15 @@ async def route_console(page: Any) -> None:
     async def more(route: Any) -> None:
         bare = route.request.url.replace("http://osiris.test", "").split("?")[0]
         if bare == "/home":
-            sessions = [{"id": i, "name": n, "project": pr, "state": st, "line": "Writing the export" if i == "j1" else "", "at": ISO, "can": ["send"], "object": None, "url": "", "session": i} for i, n, pr, st, _c in _PEOPLE]
+            sessions = [{"id": i, "name": n, "project": pr, "state": st, "line": "Writing the export" if i == "j1" else "", "at": ISO, "can": ["send"], "object": None, "url": "", "session": i,
+                         "says": _says(st, "Writing the export" if st == "working" else "Should the old exports be kept or deleted?")} for i, n, pr, st, _c in _PEOPLE]
             await route.fulfill(**ok({"since": ISO, "unsure": False, "needs_you": [], "older_requests": 0, "happened": [], "sessions": sessions}))
         elif bare == "/agents/status":
             await route.fulfill(**ok({"sessions": {i: {"children": [], "status": {"context": c}} for i, _n, _p, _s, c in _PEOPLE}, "usage": None}))
         elif bare == "/needs":
             def ask(i: str, who: str, pr: str, text: str) -> dict[str, Any]:
                 return {"source": "request", "id": i, "title": text, "text": text, "project": pr, "who": who, "since": ISO, "headline": None, "automatic": False,
-                        "label": "To decide", "acts": [], "via": "/home/answer", "session": None, "command": None, "decide": {"ok": True}}
+                        "label": "To decide", "acts": [], "via": "/home/answer", "session": "j2" if who == "Cleo" else None, "command": None, "decide": {"ok": True}}
             items = [ask("21", "Cleo", "recipes", "Should the old exports be kept or deleted?"), ask("22", "Fay", "home-page", "Which colour for the header?")]
             await route.fulfill(**ok({"items": items, "count": 2, "needs_you": 2, "made_of": {}, "older_requests": 0, "flags": {"j2": 1, "j6": 1}, "put_off": [], "put_off_count": 0}))
         elif bare == "/work":
@@ -260,7 +270,8 @@ async def route_console(page: Any) -> None:
             piles = [{"key": k, "name": n, "count": c, "automatic": 0, "by_default": 0} for k, n, c in (("yours", "For you", 0), ("working", "Going on", 2), ("waiting", "Waiting", 2), ("finished", "Maybe done", 1), ("old", "Waiting", 0))]
             await route.fulfill(**ok({"piles": piles, "projects": [{"name": "recipes", "count": 5}], "items": items, "older": None}))
         elif bare == "/home/startable":
-            await route.fulfill(**ok({"seats": []}))
+            await route.fulfill(**ok({"seats": [{"id": "s1", "name": "Gus", "project": "recipes", "last_worked": ISO,
+                                                 "says": {"before": "Not running. Left off:", "words": "The shopping list page is half done.", "at": ISO, "kind": "off"}}]}))
         elif bare == "/global":
             await route.fulfill(**ok({"working": 2, "idle": 4, "needs_you": 2, "unread": 3, "unreadable": [], "problems": [],
                                       "plan": {"five_hour": 34, "seven_day": 22, "five_hour_resets": None, "seven_day_resets": None},
@@ -312,6 +323,18 @@ async def console(page: Any) -> None:
     await page.wait_for_timeout(1500)
 
 
+# Global with its Now: one row for each agent, the sentence the server gives for it
+async def global_now(page: Any) -> None:
+    theme = await page.evaluate("document.documentElement.dataset.theme || 'light'")
+    await route_console(page)
+    await page.reload()
+    await _until(page, "!!document.querySelector('#nav-items .lens-item') && !!HOME_DATA")
+    await page.evaluate(f"document.documentElement.dataset.theme = '{theme}'")
+    await page.evaluate("talkOpenProject('*', false)")
+    await _until(page, "document.querySelector('#gn .gn-row')")
+    await page.wait_for_timeout(1500)
+
+
 # An agent that does not run: its row in the list, its conversation read from the file, and the box that starts it.
 async def not_running(page: Any) -> None:
     theme = await page.evaluate("document.documentElement.dataset.theme || 'light'")
@@ -348,7 +371,7 @@ async def not_running(page: Any) -> None:
 PICTURES = [("console", 1440, console), ("global-table", 1440, global_table), ("global-map", 1440, global_map), ("project-map", 1440, project_map),
             ("map-ties", 1440, map_ties), ("project-switch", 1440, project_switch), ("story", 1440, story), ("story-other", 1440, story_other),
             ("name-in-chat", 1440, name_in_chat), ("phone-story", 390, story), ("phone-map", 390, global_map),
-            ("global-messages", 1440, global_messages), ("agent-messages", 1440, agent_messages), ("not-running", 1440, not_running)]
+            ("global-messages", 1440, global_messages), ("agent-messages", 1440, agent_messages), ("not-running", 1440, not_running), ("global-now", 1440, global_now), ("global-now-phone", 390, global_now)]
 
 
 async def main() -> None:

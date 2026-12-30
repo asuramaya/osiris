@@ -53,6 +53,7 @@ from typing import Any
 import asyncpg
 
 from src.actions.core import ActionError, Actions
+from src.orchestrator.project_identity import living, living_projects
 from src.orchestrator.writer import stamp_writer
 from src.parsers.base import EvidenceClass
 from src.parsers.evidence import confidence_for
@@ -508,11 +509,12 @@ async def derive_or_abstain(
     "candidate_count": int, "candidates": list[uuid.UUID]}`, the caller's own receipt,
     not durable state by itself (the durable half is the property write on `from_id`
     when abstaining, and the link itself when minting)."""
+    given, candidates = candidates, await living(actions.pool, candidates)
     if len(candidates) == 1:
         to_id = candidates[0]
         exists = await actions.pool.fetchval(
-            "SELECT 1 FROM links WHERE from_id=$1 AND to_id=$2 AND type=$3",
-            from_id, to_id, link_type)
+            "SELECT 1 FROM links WHERE from_id=$1 AND to_id = ANY($2::uuid[]) AND type=$3",
+            from_id, [to_id, *given], link_type)
         if not exists:
             props: dict[str, Any] = {"origin": "derived"}
             if retried:
@@ -566,7 +568,8 @@ async def derive_or_abstain(
         value = row["value"]
         if isinstance(value, str):
             value = json.loads(value)
-        if sorted(str(c) for c in (value.get("candidates") or [])) == wanted:
+        kept = await living(actions.pool, [uuid.UUID(c) for c in value.get("candidates") or []])
+        if sorted(str(c) for c in kept) == wanted:
             return {"minted": False, "to": None, "abstained": True, "reason": reason,
                    "candidate_count": len(candidates), "candidates": list(candidates),
                    "unchanged": True}
@@ -583,8 +586,24 @@ async def derive_or_abstain(
            "candidate_count": len(candidates), "candidates": list(candidates)}
 
 
+async def _project_in_charge_of(
+    pool: asyncpg.Pool, agent: str, among: list[str],
+) -> str | None:
+    """The one project the seat of this agent is in charge of, if it is one of `among`."""
+    from src.orchestrator.charter import charter_of
+    from src.orchestrator.seats import held_seat
+
+    if (seat := await held_seat(pool, agent)) is None:
+        return None
+    ids = [i for r in await charter_of(pool, seat["seat_id"])
+           if (i := await _resolve_repo(pool, r)) is not None]
+    names, _ = await living_projects(pool, ids)
+    return names[0] if len(names) == 1 and names[0] in among else None
+
+
 async def resolve_repo_default(
     pool: asyncpg.Pool, repo: str | None, actor: str, ident_project: str | None,
+    *, by_charge: bool = True,
 ) -> dict[str, Any]:
     """THE ONE SEQUENCE: every repo= identity-default caller (record_decision, open_thread,
     and the still-deferred ingest_reference / settle() bulk loops) climbs the same three
@@ -603,6 +622,9 @@ async def resolve_repo_default(
     caller to pass to `derive_or_abstain` (`record_lineage_abstain`, below) after its own
     object exists: this function mints and asserts nothing itself, same as the original
     inline version never did.
+    Rung 4: a lineage that has worked in several projects writes for the one its seat is in charge
+    of now, where that is exactly one and among those several. It says where a new record belongs,
+    not an old one: a repair of old records passes `by_charge=False`.
 
     Returns `{"repo": str|None, "repo_defaulted": bool, "lineage_attempted": bool,
     "lineage_candidates": list[uuid.UUID], "lineage_projects": list[str]}`."""
@@ -625,6 +647,9 @@ async def resolve_repo_default(
         else:
             lineage_candidates = lineage["candidate_ids"]
             lineage_projects = lineage["projects"]
+            if by_charge and len(lineage_projects) > 1:
+                repo = await _project_in_charge_of(pool, actor, lineage_projects)
+                repo_defaulted = repo is not None
     return {"repo": repo, "repo_defaulted": repo_defaulted,
            "lineage_attempted": lineage_attempted,
            "lineage_candidates": lineage_candidates, "lineage_projects": lineage_projects}
@@ -764,7 +789,8 @@ async def backfill_lineage_repo_links(
     minted = 0
     abstained = 0
     for row in rows:
-        result = await resolve_repo_default(pool, None, row["source_id"], None)
+        result = await resolve_repo_default(
+            pool, None, row["source_id"], None, by_charge=False)
         repo = result["repo"]
         if repo is not None:
             entry = {"id": str(row["id"]), "type": row["type"], "verdict": "mint",
@@ -1185,7 +1211,8 @@ async def resolve_agent_orphans(
                     pid = await actions.create_or_find_object(
                         "SoftwareProject", f"repo:{proj}", actor)
                     candidate_ids.append(pid)
-                if len(projects) > 1:
+                candidate_ids = await living(pool, candidate_ids)
+                if len(candidate_ids) > 1:
                     reason = (f"session {session!r} matches {len(projects)} distinct "
                               f"projects ({', '.join(projects)}), not a unique lookup, "
                               "never guessed")
@@ -1361,9 +1388,7 @@ async def resolve_practice_orphans(
             "JOIN objects p ON p.id=l.to_id AND p.type='SoftwareProject' "
             "WHERE w.from_id=$1 AND w.type='witnesses' "
             "AND (w.valid_until IS NULL OR w.valid_until > now())", row["id"])
-        # DISTINCT p.id in the query above already dedups: one row per project id.
-        projects = sorted({p["canonical"].removeprefix("repo:") for p in proj_rows})
-        candidate_ids = [p["id"] for p in proj_rows]
+        projects, candidate_ids = await living_projects(pool, [p["id"] for p in proj_rows])
         reason: str | None = None
         if len(candidate_ids) != 1:
             reason = (
@@ -1456,9 +1481,8 @@ async def resolve_superstition_orphans(
                 "JOIN objects p ON p.id=l.to_id AND p.type='SoftwareProject' "
                 "WHERE l.from_id=$1 AND l.type='in_repo' "
                 "AND (l.valid_until IS NULL OR l.valid_until > now())", killer)
-            candidate_ids = [p["id"] for p in proj_rows]
+            names, candidate_ids = await living_projects(pool, [p["id"] for p in proj_rows])
             if len(candidate_ids) > 1:
-                names = sorted({p["canonical"].removeprefix("repo:") for p in proj_rows})
                 reason = (f"the killing decision/commit itself names {len(names)} distinct "
                           f"projects ({', '.join(names)}), not a unique lookup, never "
                           "guessed")
@@ -1863,15 +1887,17 @@ _AMBIGUOUS_SURVIVOR_CTE = (
     "  SELECT *, jsonb_array_length(value->'candidates') AS original_candidate_count "
     "  FROM latest "
     "  WHERE (value ? 'candidate_count') AND (value->>'candidate_count')::int >= 2), "
-    "surviving AS ("
-    "  SELECT amb.*, ("
-    "    SELECT count(*) FROM jsonb_array_elements_text(amb.value->'candidates') cid "
-    "    JOIN objects o ON o.id = cid::uuid AND o.status='active'"
-    "  ) AS active_count, ("
-    "    SELECT o.id FROM jsonb_array_elements_text(amb.value->'candidates') cid "
-    "    JOIN objects o ON o.id = cid::uuid AND o.status='active' LIMIT 1"
-    "  ) AS survivor_id "
-    "  FROM ambiguous amb) "
+    # a candidate merged into another is that other: it was renamed, not ruled out
+    "living AS (SELECT amb.*, ARRAY(SELECT DISTINCT e.id "
+    "    FROM jsonb_array_elements_text(amb.value->'candidates') cid CROSS JOIN LATERAL ("
+    "      WITH RECURSIVE up AS ("
+    "        SELECT o.id, o.merged_into, o.status, 0 AS step FROM objects o WHERE o.id = cid::uuid "
+    "        UNION ALL SELECT o.id, o.merged_into, o.status, up.step + 1 "
+    "        FROM up JOIN objects o ON o.id = up.merged_into WHERE up.step < 100) "
+    "      SELECT id FROM up WHERE merged_into IS NULL AND status = 'active') e) AS alive "
+    "  FROM ambiguous amb), "
+    "surviving AS (SELECT living.*, cardinality(alive) AS active_count, "
+    "    alive[1] AS survivor_id FROM living) "
 )
 
 
@@ -2506,8 +2532,15 @@ async def _enforce_required_links(
         "fact instead of a silent hole.")
 
 
+async def decision_kind(pool: asyncpg.Pool, did: uuid.UUID) -> str:
+    """What this decision is filed as today."""
+    return str(await pool.fetchval(
+        "SELECT value #>> '{}' FROM current_assertions WHERE object_id=$1 AND name='kind' "
+        "ORDER BY confidence DESC, observed_at DESC, id DESC LIMIT 1", did) or "") or "choice"
+
+
 async def record_decision(
-    actions: Actions, summary: str, *, kind: str = "ruling",
+    actions: Actions, summary: str, *, kind: str | None = None,
     rationale: str | None = None, repo: str | None = None, source: str = _SOURCE,
     grounds: list[uuid.UUID] | None = None, protocol: str | None = None,
     supersedes: str | None = None, resolves: str | list[str] | None = None,
@@ -2541,7 +2574,10 @@ async def record_decision(
     `source`/`kind`.
 
     `kind` labels it the way the miner does (ruling / reset / override / rejection /
-    choice / decision). `rationale`, if given, is the reasoning stored inline (an
+    choice / decision). A ruling is what the person said, so nobody becomes the author of one by
+    leaving the kind out: it is then a choice, or a ruling where `operator_authorized` says that
+    it is the operator's. Recording an existing decision again without a kind keeps its kind.
+    `rationale`, if given, is the reasoning stored inline (an
     enrichment the miner can't produce, it only has the commit body). `repo` files the
     decision under a SoftwareProject. `source` is the attributing actor, the static
     `session` for a lone operator, or `agent:<session>` for a fleet member so provenance
@@ -2730,6 +2766,8 @@ async def record_decision(
             "Decision", key, source)
         await stamp_writer(a, d, source=source, observed=observed, confidence=_CONF,
                            evidence_class=_EC)
+        kind = kind or ("ruling" if operator_authorized
+                        else await decision_kind(a.pool, d))
         await a.assert_property(d, "summary", summary, source, observed, _CONF,
                                 evidence_class=_EC)
         await a.assert_property(d, "kind", kind, source, observed, _CONF,

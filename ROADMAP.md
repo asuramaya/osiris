@@ -14,14 +14,14 @@ lives in the graph (`osiris threads`), not here.
 - **Messages between agents and with you**, one conversation for each pair, with threads that fold
   when they are answered.
 - **A web console to work in**: conversations with background Claude Code sessions, files with an
-  editor and their changes, open work, what is running, and the map of the graph.
+  editor and their changes, open work, what is running, and the map of the graph. It also works on a
+  phone, one part of the page at a time.
 - **Encrypted session text and backups**, with a security key as a way back in if you want one.
 
 ## Being worked on
 
 - The console with more agent programs than Claude Code, through one connector for each program.
 - Commands run from the console.
-- The console on a phone.
 - A smaller install that keeps the full search.
 
 ## Ideas, not begun

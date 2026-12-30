@@ -73,10 +73,12 @@ function homeitemsFirstHtml(d) {
 
 // ── About the program itself: its login and its version, a line only when something needs doing ──
 function homeitemsProgramHtml(d) {
-  return (d && Array.isArray(d.program) ? d.program : []).map(function(n) {
-    return '<p class="home-quiet warn hi-program">' + homeText(n.line) +
-      (n.do ? ' To put it right, type in a terminal: <code>' + homeText(n.do) + '</code>' : '') + '</p>';
-  }).join('');
+  var notes = d && Array.isArray(d.program) ? d.program : []; if (!notes.length) return '';
+  var busy = HI.busy.look;
+  return notes.map(function(n) {
+    return '<p class="home-quiet' + (n.kind === 'update' ? '' : ' warn') + ' hi-program">' + homeText(n.line) +
+      (n.do ? ' To put it right, type in a terminal: <code>' + homeText(n.do) + '</code> <button type="button" class="home-act" data-copy="' + homeText(n.do) + '" onclick="homeCopy(this)">Copy</button>' : '') + '</p>';
+  }).join('') + '<p class="home-quiet hi-program-look"><button type="button" class="home-act" data-hi="look-again"' + (busy ? ' disabled aria-busy="true"' : '') + '>' + (busy ? 'Looking\u2026' : 'Look again') + '</button></p>' + hiSaid('look');
 }
 
 // ── The quiet line ──────────────────────────────────────────────────────────
@@ -123,6 +125,7 @@ function hiClick(e) {
     if (what === 'drop-first' || !mine) { hiFirstDrop(seat); hiRepaint(); }
     else if (run) hiRun('first:' + seat, '/home/send', { session: run.id, text: mine.text }, {}).then(function(r) { if (r && r.ok) { hiFirstDrop(seat); hiRepaint(); } });
   }
+  else if (what === 'look-again') hiRun('look', '/program/look-again', {}, {});
   else if (what === 'resume-all') {
     var all = homeitemsStopped(typeof HOME_DATA !== 'undefined' ? HOME_DATA : null), names = {};
     all.forEach(function(s) { names[s.id] = s.name; });

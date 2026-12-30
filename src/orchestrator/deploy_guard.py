@@ -1508,12 +1508,13 @@ async def audit_graph_merge_claims(
 
 _AUDITOR = "landing-auditor"
 _STALE_NOTE = re.compile(r"^LANDING AUDIT: branch '([^']+)' has sat unmerged")
+_WAITING_NOTE = "LANDING AUDIT: branches wait to be landed in "
 _CLAIM_NOTE = re.compile(
     r"^LANDING AUDIT: (\S+) names '([^']+)'(?:, cites ([0-9a-f]{7,8}))?,? but it is NOT")
 
 
 async def _no_longer_true(
-    pool: asyncpg.Pool, repo_root: Path, note: str, claimed: set[str],
+    pool: asyncpg.Pool, repo_root: Path, note: str, claimed: set[str], listed: set[str],
 ) -> str | None:
     """Why this note of the landing audit no longer holds, in plain words, or None while it does
     or when that cannot be told for certain."""
@@ -1526,8 +1527,12 @@ async def _no_longer_true(
     if await there("refs/heads/main") is not True:
         return None
     cited: str | None = None
-    if (m := _STALE_NOTE.match(note)) is not None:
+    if note.startswith(_WAITING_NOTE):
+        return "No branch waits any more."
+    if (m := _STALE_NOTE.match(note)) is not None:      # from when each branch had its own
         branch = m.group(1)
+        if branch in listed:
+            return "It stands in the one note about all branches that wait."
         if branch in claimed:
             return "The branch belongs to a piece of open work now."
     elif (m := _CLAIM_NOTE.match(note)) is not None:
@@ -1551,7 +1556,7 @@ async def _no_longer_true(
 
 
 async def _close_what_no_longer_holds(
-    actions: Actions, repo_root: Path, claimed: set[str], still: set[str],
+    actions: Actions, repo_root: Path, claimed: set[str], still: set[str], listed: set[str],
 ) -> list[str]:
     """Close the audit's OWN open notes that are no longer true. A note an agent or the operator
     has reworded, given to somebody or opened again is theirs and stays."""
@@ -1575,66 +1580,121 @@ async def _close_what_no_longer_holds(
         if r["note"] in still:
             continue
         with contextlib.suppress(Exception):
-            why = await _no_longer_true(actions.pool, repo_root, r["note"], claimed)
+            why = await _no_longer_true(
+                actions.pool, repo_root, r["note"], claimed, listed)
             if why is not None:
                 await resolve_thread(actions, str(r["id"]), because=why, source=_AUDITOR)
                 closed.append(str(r["id"]))
     return closed
 
 
+async def _note_the_waiting(
+    actions: Actions, folder: str, waiting: list[str], owner: str | None,
+) -> tuple[str | None, str | None, set[str]]:
+    """The one note about all branches that wait: opened at the first, its words brought up to
+    date in place. Returns its id, the words it is known by and the branches it lists; no id
+    when there is nothing to tell.
+
+    Whoever closes the note by hand has seen the branches it lists, so they are not told again.
+    A branch that comes to wait after that is told in a note of its own."""
+    from src.orchestrator.capture import open_thread
+
+    seen: set[str] = set()
+    for n in range(1, 1000):
+        known_by = f"{_WAITING_NOTE}{folder}" + (f" ({n})" if n > 1 else "")
+        row = await actions.pool.fetchrow(
+            "SELECT o.id, s.value #>> '{}' AS status, s.source_id AS by, "
+            "  (SELECT b.value FROM current_assertions b WHERE b.object_id = o.id "
+            "   AND b.name = 'branches' AND b.source_id = $2 "
+            "   ORDER BY b.confidence DESC, b.observed_at DESC, b.id DESC LIMIT 1) AS had "
+            "FROM objects o JOIN LATERAL (SELECT a.value, a.source_id FROM current_assertions a "
+            "  WHERE a.object_id = o.id AND a.name = 'status' "
+            "  ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1) s ON true "
+            "WHERE o.type = 'Thread' AND EXISTS (SELECT 1 FROM current_assertions w "
+            "  WHERE w.object_id = o.id AND w.name = 'summary' AND w.source_id = $2 "
+            "  AND w.value #>> '{}' = $1)", known_by, _AUDITOR)
+        had = set(row["had"] or ()) if row else set()
+        if row is None or row["status"] != "resolved" or row["by"] == _AUDITOR:
+            break
+        seen |= had
+    now = sorted(set(waiting) - seen)
+    is_open = row is not None and row["status"] != "resolved"
+    if not now and not is_open:
+        return None, None, set()
+    if row is not None and is_open:
+        tid: uuid.UUID = row["id"]
+    else:
+        tid = await open_thread(
+            actions, known_by, kind="obligation", owner=owner, source=_AUDITOR)
+    if row is None or set(now) != had:
+        some = f"{len(now)} branch" + ("es wait" if len(now) != 1 else " waits")
+        words = (f"{some} to be landed for more than two days, and no open work names "
+                 f"{'them' if len(now) != 1 else 'it'}: {', '.join(now)}."
+                 if now else "No branch waits to be landed any more.")
+        for name, value in (
+                ("branches", now), ("corrected_summary", words),
+                ("headline", f"{some} to be landed" if now else words.rstrip("."))):
+            await actions.assert_property(tid, name, value, _AUDITOR, datetime.now(UTC), 0.9,
+                                          evidence_class="self_declared")
+    return (str(tid) if now else None), (known_by if now else None), set(now)
+
+
 async def landing_audit(actions: Actions, repo_root: Path) -> dict[str, Any]:
     """THE LANDING AUDITOR, composed: `stale_unmerged_branches` (extends the held-work
     surface, `capture.open_held_work()`, rather than a parallel one, its branch list is the
     'already claimed, not yet a specimen' exemption) plus `audit_graph_merge_claims`,
-    minting one typed obligation (`owner='thoth'`, the coordinating role responsible for
-    this class of finding) per genuine finding. `open_or_annotate_persisting_alarm` is
-    idempotent on the summary's own text (same primitive `alarm_schema_drift` uses beside
-    it), so a repeated run never re-pages the same specimen twice, this is safe to call on
-    every deploy, unaided. It also never silently re-opens a specimen a human already
-    resolved: a persisting finding gets annotated onto the resolved thread instead.
-
+    telling them to the lead of the project this repository is registered for (to nobody by name
+    where there is none). All branches that wait stand in one note, brought up to date in place
+    (`_note_the_waiting`); each claim that does not hold has its own, by
+    `open_or_annotate_persisting_alarm`, which finds the same note again by its words and never
+    opens one that somebody else has closed. A repeated run tells nothing twice, so it is safe to
+    call on every deploy.
     What it opened, it also closes once that is no longer true (`closed` lists them); it never
     touches a note that somebody else has made theirs.
 
     NEVER REFUSES: every sub-check already fails open to an empty result on its own; a
     thread-mint failure here is swallowed the same way `alarm_schema_drift`'s desk-brief
     is, rather than compounding one alarm into a second, louder failure."""
-    from src.orchestrator.capture import link_repo, open_held_work
+    from src.orchestrator.capture import _resolve_repo, link_repo, open_held_work
     from src.orchestrator.project_identity import project_name_for_disk_path
+    from src.orchestrator.seats import project_coordinator_seat
 
-    held = await open_held_work(actions.pool)
+    pool = actions.pool
+    held = await open_held_work(pool)
     claimed = {h["branch"] for h in held if h.get("branch")}
     stale = await stale_unmerged_branches(repo_root, claimed=claimed)
-    claims = await audit_graph_merge_claims(actions.pool, repo_root)
-    project = await project_name_for_disk_path(actions.pool, str(repo_root))
+    claims = await audit_graph_merge_claims(pool, repo_root)
+    project = await project_name_for_disk_path(pool, str(repo_root))
+    lead = None
+    if project and (pid := await _resolve_repo(pool, project)) is not None:
+        known = await pool.fetchval("SELECT canonical FROM objects WHERE id=$1", pid)
+        lead = await project_coordinator_seat(pool, known.removeprefix("repo:"))
     minted: list[str] = []
     still: set[str] = set()
+    listed: set[str] = set()
 
-    async def note(summary: str) -> None:
+    async def file(tid: str) -> None:
+        minted.append(tid)
+        # linked afterwards, not opened with repo=: that is part of what a note is known by,
+        # and every note there is would be opened a second time
+        if project:
+            await link_repo(actions, uuid.UUID(tid), project, datetime.now(UTC), source=_AUDITOR)
+
+    with contextlib.suppress(Exception):
+        # NEVER pass branch= here: open_held_work() treats ANY open Thread naming a `branch` as
+        # a legitimate claim on it, so this note would exempt the very branches it lists.
+        tid, known_by, listed = await _note_the_waiting(
+            actions, repo_root.name, [x["branch"] for x in stale], lead)
+        if tid and known_by:
+            still.add(known_by)
+            await file(tid)
+    for c in claims:
+        summary = f"LANDING AUDIT: {c['canonical']} {c['note']}"
         still.add(summary)
         with contextlib.suppress(Exception):
-            # NEVER pass branch= here: open_held_work() treats ANY open Thread naming a
-            # `branch` as a legitimate claim on it, this obligation's own existence would
-            # exempt the very branch it is flagging from ever being re-swept, a self-
-            # referential blind spot found live by this function's own idempotency test.
-            minted.append(await open_or_annotate_persisting_alarm(
-                actions, summary, kind="obligation", owner="thoth", source=_AUDITOR))
-            # linked afterwards, not opened with repo=: that is part of what a note is known by,
-            # and every note there is would be opened a second time
-            if project:
-                await link_repo(actions, uuid.UUID(minted[-1]), project, datetime.now(UTC),
-                                source=_AUDITOR)
-
-    for s in stale:
-        # STABLE TEXT, OR THE IDEMPOTENCY ABOVE IS A LIE (operator 2026-09-06: 70 open
-        # threads for six branches, one per hourly run, the old summary embedded
-        # `~{age}h`, so every run read as a new specimen and open_thread's own dedup on the
-        # summary never fired). The age stays in this function's summary text, never in the key.
-        summary = (f"LANDING AUDIT: branch {s['branch']!r} has sat unmerged into main for "
-                  "longer than the 48h stale window with no open held-work claim naming it")
-        await note(summary)
-    for c in claims:
-        await note(f"LANDING AUDIT: {c['canonical']} {c['note']}")
+            await file(await open_or_annotate_persisting_alarm(
+                actions, summary, kind="obligation", owner=lead, source=_AUDITOR))
     return {"stale_unmerged_branches": stale, "graph_claim_mismatches": claims,
             "obligations": minted,
-            "closed": await _close_what_no_longer_holds(actions, repo_root, claimed, still)}
+            "closed": await _close_what_no_longer_holds(
+                actions, repo_root, claimed, still, listed)}

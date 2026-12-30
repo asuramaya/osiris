@@ -65,6 +65,7 @@ async def _run(actions: Actions, sql: str, q: str) -> list[Any]:
     args: list[Any] = [[w.lower() for w in words], " OR ".join(words), 15]
     if sql is not _OLD_RELAX_SQL:
         args.append([1.0] * len(words))  # a weight per word: the question's own words weigh 1
+        args.append(None)                # no scope: every record may match
     return await actions.pool.fetch(sql, *args)
 
 

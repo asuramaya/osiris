@@ -1990,3 +1990,14 @@ def test_the_table_can_be_sorted_by_when_a_thing_last_moved_and_reads_on_from_th
     assert any(h.startswith("Moved") for h in got["heads"]) and any(h.startswith("Made") for h in got["heads"])
     assert got["first"]["sort"] == "moved" and got["first"]["direction"] == "desc" and got["second"]["direction"] == "asc"
     assert got["next"]["last_moved"].startswith("2026-12-2")             # the next page reads on from the last line's own moved time
+
+
+@needs_node
+def test_the_five_signs_of_the_pages_come_from_one_place_and_are_drawn_alike() -> None:
+    got = _node("[['conversations','messages','browse','backups','settings'].map(k => s.surfaceSign(k, 20)), Object.keys(s.SURFACE_SIGNS), s.SURFACE_PAGES.concat(s.SURFACE_OVERLAYS).map(p => p[2])]")
+    svgs, keys, third = got
+    assert keys == ["agents", "messages", "map", "backups", "settings"] and third == keys
+    for svg in svgs:
+        assert 'viewBox="0 0 24 24"' in svg and 'width="20"' in svg and 'stroke-width="1.6"' in svg and 'stroke="currentColor"' in svg and 'fill="none"' in svg
+        assert 'aria-hidden="true"' in svg and "style=" not in svg and "#" not in svg
+    assert _node("s.surfaceSign('nothing')") == ""

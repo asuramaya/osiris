@@ -387,7 +387,7 @@ a half-written edit must never be restarted into them.
 For the layout in [`TEAM.md`](TEAM.md) only; an install made by `osiris setup` is updated with
 `osiris setup --yes`.
 
-Eight steps, always in this order:
+Nine steps, always in this order:
 
 1. **The dirty-tree guard.** Any tracked file under `src/` with an uncommitted change
    (staged or not, everything but a brand-new untracked file, which nothing imports
@@ -398,8 +398,9 @@ Eight steps, always in this order:
    compared against the latest migration on disk. A match prints `migrations: up to date`
    and goes on. A pending revision runs and prints what it applied; a failed upgrade
    refuses the whole deploy, nothing restarts. New code never runs against an old schema.
-3. **Prepare.** Installs the unit files, makes missing keys, and waits up to 15 minutes for a running
-   database dump.
+3. **Prepare.** Makes the program's compiled files (`compileall` on `src`, so the console does not
+   compile them one by one while it answers its first requests), installs the unit files, makes
+   missing keys, and waits up to 15 minutes for a running database dump.
 4. **Restart** every service in `deploy/user/`: boot-heal, console, manager, mcp, pulse and worker.
 5. **Check and record.** Waits for the console and the memory server, refuses to record the deploy if a
    check fails, then records the commit.
@@ -415,6 +416,10 @@ Eight steps, always in this order:
    [`DEPLOY.md`](DEPLOY.md#the-deploy-snapshot-localbinosiris-never-runs-a-test-candidates-tree)
    for why. This step never runs on a smoke failure; the checkout keeps running
    `osiris deploy` itself either way, only the operator-facing shortcut moves.
+9. **The passwords, last.** Only when smoke came back clean, an install that still uses the public
+   database and Redis password is moved to random ones (`osiris secrets move`, below).
+   `osiris deploy --keep-passwords` skips this, and prints that the public password is still used.
+   If the move fails, it says so, everything runs as before and the deploy exits 1.
 
 ### Two classes of deployed surface
 
@@ -433,6 +438,13 @@ than implying a hold protects everything:
   informational note, not a refusal; refusing a restart that has no bearing on the
   surface in question would be pointless. For these, review has to happen before the
   commit, not after.
+
+## `osiris secrets move`
+
+Gives an older install, which still uses the public database and Redis password, random ones made
+on this computer. It says first what it will do, asks nothing, can be run again, and puts
+everything back if a step fails. `osiris deploy` runs it as its last step unless you pass
+`--keep-passwords`. `move` is the only action.
 
 ## `osiris merge <dupe> <into> --evidence <text> [--actor <who>] [--force --because <text>]`
 

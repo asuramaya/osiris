@@ -69,16 +69,16 @@ def test_coming_back_to_global_shows_what_finished_at_once_but_never_a_question_
     got = _run("""
       const box={innerHTML:'',scrollHeight:10,scrollTop:0,clientHeight:10}; const els={'talk-body':box};
       const mk=()=>{const e={innerHTML:'',dataset:{},closest:()=>null,querySelector:()=>null}; return e;};
-      const flow=mk(), flash=mk();
-      global.document={getElementById:i=>i==='talk-body'?box:i==='ov'?{}:i==='ov-flow'?flow:i==='ov-flash'?flash:null,activeElement:null,addEventListener(){},querySelector:()=>null};
+      const flow=mk(), flash=mk(), since=mk(), now=mk();
+      global.document={getElementById:i=>i==='talk-body'?box:i==='ov'?{}:i==='ov-flow'?flow:i==='ov-since'?since:i==='ov-now'?now:i==='ov-flash'?flash:null,activeElement:null,addEventListener(){},querySelector:()=>null};
       global.TALK={project:'*'}; global.CREW={who:false}; global.matchMedia=()=>({matches:false}); global.HOME_DATA={sessions:[]};
       global.talkSessions=()=>[{id:'a',name:'Ada',state:'finished',at:'2026-12-26T11:00:00Z',line:'Four reels are cut',project:'osiris'}];
       global.localStorage={getItem:()=>String(Date.parse('2026-12-26T10:00:00Z')),setItem(){}};
       o.OV.looked=Date.parse('2026-12-26T10:00:00Z'); o.OV.shell='global:'; o.OV.marked=true;
       const q={source:'thread',id:'tid',title:'Is it lit?',project:'osiris',who:'Ada',since:'2026-12-26T10:00:00Z',acts:['answer']};
       const f={source:'failure',id:'f',title:'A job failed',project:null};
-      o.OV.needs=[q,f]; o.OV.fresh=false; o.overviewPaint(); const held=flow.innerHTML;
-      o.OV.fresh=true; o.OV.sig={}; o.overviewPaint(); const fresh=flow.innerHTML;
+      o.OV.needs=[q,f]; o.OV.fresh=false; o.overviewPaint(); const held=flow.innerHTML+since.innerHTML;
+      o.OV.fresh=true; o.OV.sig={}; o.overviewPaint(); const fresh=flow.innerHTML+since.innerHTML;
       return {held,fresh};""")
     assert "Four reels are cut" in got["held"] and "Looking for what waits" in got["held"]
     assert "Is it lit?" not in got["held"] and "A job failed" not in got["held"]     # nothing that may be answered since

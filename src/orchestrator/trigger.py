@@ -3184,25 +3184,11 @@ async def _seat_attendance(pool: asyncpg.Pool, seat_id: str) -> str | None:
 
 
 async def _is_human_attended(pool: asyncpg.Pool, seat_id: str) -> bool:
-    """The human-attended guard's real signal, replacing an earlier, broken proxy based on
-    `_manages_someone`. Reads the seat's own explicit `attended` property first, no more
-    inference from the org chart, so a worker that mints a test seat or a sub-worker of
-    its own no longer silently loses its push lane forever (this was observed to happen to
-    real workers doing exactly this).
-
-    If no property is stamped yet (the rollout is deliberate, most seats are never
-    stamped), this falls back closed - treated as human-attended - only for the one
-    seat that is designated as the primary operator-driven seat (a safety margin while the
-    rollout is incomplete: never silently start injecting into the one seat that is
-    actually operator-driven just because nobody has stamped it yet) and open for everyone
-    else. The actual fix: a seat that merely manages a sub-worker or a test seat is no
-    longer misclassified."""
-    attended = await _seat_attendance(pool, seat_id)
-    if attended is not None:
-        return attended == "human"
-    from src.orchestrator.seats import seat_facts
-    facts = await seat_facts(pool, seat_id)
-    return (facts.get("handle") or "").strip().lower() == "thoth"
+    """Whether a person works with this seat at its window, so that nothing may be typed into its
+    turn. Only what was said of the seat itself counts (`set_seat_attended`): not its place in the
+    team, since a worker with a helper of its own would then never be reached, and not its name.
+    A seat nobody has said it of can be reached."""
+    return await _seat_attendance(pool, seat_id) == "human"
 
 
 async def _managed_edge(pool: asyncpg.Pool, seat_a: str, seat_b: str) -> bool:
@@ -6195,7 +6181,7 @@ async def _spawn_claude(
     if spawn_parent and not resume_session:
         env["OSIRIS_SPAWNED_BY"] = spawn_parent
         env["OSIRIS_SPAWN_TYPE"] = "wake-triage"
-    cmd += ["--", prompt]  # `--`: --allowedTools takes every value up to it
+    cmd += ["--", harness_process.words_of(prompt)]  # `--`: --allowedTools takes values up to it
 
     # The receipt. This used to be `stdout=DEVNULL`, so this system's single most
     # expensive act, an entire Claude session, with tools, in a repo, on the
@@ -6326,7 +6312,7 @@ async def _spawn_in_body(
         cmd += ["--resume", resume_session]
     if job_dir:
         env["CLAUDE_JOB_DIR"] = job_dir
-    cmd += ["--", prompt]  # `--`: --allowedTools takes every value up to it
+    cmd += ["--", harness_process.words_of(prompt)]  # `--`: --allowedTools takes values up to it
 
     # The seat's durable anchor ("identity at birth"): job_dir when minting, the
     # resumed session's own id otherwise. Never the bare repo path: path-as-identity

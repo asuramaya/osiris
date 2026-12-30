@@ -160,7 +160,7 @@ class HarnessAdapter(Protocol):
 
 Implemented adapters:
 - `ClaudeJsonlAdapter`: `~/.claude/projects/<slug>/<sid>.jsonl`
-- `DshSessionAdapter`: `~/.dsh/sessions/<slug>/session-<uuid>.jsonl.zstd`
+- `DshSessionAdapter`: `~/.dsh/sessions/<slug>/session-<uuid>/session.jsonl.zstd`
 - `CrushSqliteAdapter`: `<data_dir>/crush.db`
 - `OpenCodeSqliteAdapter`: OpenCode's own database, only for sessions that mount
 
@@ -173,7 +173,7 @@ The most important write tool for cross-harness continuity:
 ```
 record_decision(
     summary="SHORT TITLE",
-    kind="ruling",             # or reset, override, rejection, choice
+    kind="choice",             # yours; "ruling" is what the person said. Also reset, override, rejection
     rationale="Full reasoning...",
     repo="project-name",
     resolves=["thread:<id>"],  # if this answers an open thread

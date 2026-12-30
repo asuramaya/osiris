@@ -180,7 +180,9 @@ async def carry_out(actions: Actions, rows: list[dict[str, Any]], label: str) ->
 
 
 async def undo(actions: Actions, label: str) -> dict[str, int]:
-    """Take a run back: its passers-by are active again, its placements end now."""
+    """Take a run back: its passers-by are active again, its links and placements end now. A helper
+    it only linked was placed by that link and falls out with it. `stay` counts the agents of the
+    run that another program has placed since: that is its word, so it stands."""
     actor, pool = f"{ACTOR}:{label}", actions.pool
     back = await pool.fetch(
         "SELECT o.id, (SELECT p.payload ->> 'status' FROM object_events p WHERE p.object_id = o.id "
@@ -199,4 +201,10 @@ async def undo(actions: Actions, label: str) -> dict[str, int]:
         await actions.invalidate_link(x["from_id"], x["to_id"], x["type"], actor,
                                       datetime.now(UTC), reason=f"{label} was taken back")
     helpers = sum(x["type"] == "spawned_by" for x in links)
-    return {"helpers": helpers, "place": len(links) - helpers, "pass": len(back)}
+    stay = await pool.fetchval(
+        "SELECT count(DISTINCT w.from_id) FROM links w WHERE w.type = 'works_in' "
+        "AND w.from_id = ANY($1::uuid[]) AND w.source_id <> $2 "
+        "AND (w.valid_until IS NULL OR w.valid_until > now()) AND w.created_at > "
+        "  (SELECT min(m.created_at) FROM links m WHERE m.source_id = $2)",
+        [x["from_id"] for x in links], actor)
+    return {"helpers": helpers, "place": len(links) - helpers, "pass": len(back), "stay": stay}

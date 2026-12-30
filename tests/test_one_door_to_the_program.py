@@ -203,6 +203,9 @@ class PocketAdapter:
     async def update_attempt(self) -> dict[str, str] | None:
         return None
 
+    async def newest_release(self) -> dict[str, str] | None:
+        return None
+
     async def compact(self, *, session_id: str, keep: str = "") -> dict[str, Any]:
         return {"said": session_id in self.sessions, "why": ""}
 
@@ -258,6 +261,8 @@ async def _answers_step_two(adapter: Any, session: str) -> None:
     assert isinstance(forked["forked"], bool) and ("session_id" in forked or "why" in forked)
     attempt = await adapter.update_attempt()
     assert attempt is None or {"result", "on"} <= set(attempt)
+    release = await adapter.newest_release()
+    assert release is None or {"version", "channel"} <= set(release)
 
 
 async def _answers_the_five(adapter: Any, repo: str) -> None:
@@ -285,7 +290,7 @@ def test_every_adapter_has_every_question_the_protocol_names() -> None:
             "waiting", "answer", "panel", "change_mode", "is_attended", "commands", "cost",
             "limits", "login", "version", "update_attempt", "compact", "fork", "fork_plan",
             "condense_window", "set_condense_window", "undo_condense_window", "effort_levels",
-            "set_effort", "connected"} <= names
+            "set_effort", "connected", "newest_release"} <= names
     for cls in (hp.ClaudeAdapter, hp.DshAdapter, hp.CrushAdapter, hp.CursorAdapter, PocketAdapter):
         assert not names - {n for n, _ in inspect.getmembers(cls)}, cls
 

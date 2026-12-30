@@ -1006,7 +1006,10 @@ select.field:focus, input.field:focus { border-color: var(--border-focus); }
 }
 .lens-item:hover { background: var(--panel2); color: var(--text-strong); }
 .lens-item.sel { background: var(--panel2); border-color: var(--border2); color: var(--blue); font-weight: 600; }
-.lens-icon { font-size: 14px; width: 18px; text-align: center; }
+.lens-icon { width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; }
+.sign { flex: none; display: block; }
+.omni-label .sign { display: inline-block; vertical-align: -3px; margin-right: 8px; color: var(--muted); }
+.chin-glyph .sign { display: block; }
 /* the slim menu rail: the symbol alone, centred; the name is the tooltip and the accessible name, and
    stays in the page for a screen reader */
 #main:not(.railopen) .lens-item { justify-content: center; padding: 10px 0; gap: 0; }
@@ -3234,7 +3237,7 @@ button.wake-word:hover, button.wake-word:focus-visible { color: var(--text); bac
 .talk-fork .mode-note { margin: 4px 0; max-width: none; }
 .talk-fork .fork-title { margin: 0 0 4px; }
 .talk-fork .home-act { margin: 6px 6px 0 0; }
-.mode-note { margin: 4px 10px; color: var(--muted); font-size: 12px; white-space: normal; max-width: 280px; }
+.mode-note { margin: 4px 10px; color: var(--muted); font-size: 12px; line-height: 1.4; white-space: normal; max-width: 280px; }
 .mode-next { color: var(--amber); }
 .talk-tasks { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
 .talk-tasks > summary { cursor: pointer; padding: 3px 0; overflow-wrap: anywhere; }

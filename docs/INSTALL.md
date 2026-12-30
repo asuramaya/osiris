@@ -220,8 +220,8 @@ By hand:
 
 ```bash
 # 1. Stop the services: end the terminals, or with systemd:
-systemctl --user disable --now osiris-mcp.socket osiris-mcp osiris-worker osiris-pulse \
-  osiris-console osiris-manager osiris-boot-heal
+systemctl --user disable --now osiris-mcp.socket osiris-console.socket osiris-mcp osiris-worker \
+  osiris-pulse osiris-console osiris-manager osiris-boot-heal
 systemctl --user list-unit-files 'osiris-*.timer'   # disable each timer listed here too
 rm ~/.config/systemd/user/osiris-*
 systemctl --user daemon-reload

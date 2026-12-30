@@ -168,6 +168,7 @@ from src.orchestrator.automatic import (
 )
 from src.orchestrator.coinvest import coinvestment_ties
 from src.orchestrator.discrepancy import _HOME_PROPS, country_of
+from src.orchestrator.filing import FOR_ALL
 from src.orchestrator.frontier import subject_report
 from src.orchestrator.line_title import line_title
 from src.orchestrator.monitor import match_condition
@@ -513,6 +514,10 @@ async def _fn_search(pool: asyncpg.Pool, subject: uuid.UUID | None, args: dict[s
     # normalization 1 divides by 1+log(doc length) so a long rationale can't outrank a
     # short summary on term frequency alone.
     lap("id_route")
+    # THE SCOPE INSIDE THE SEARCH: "only this project" and "only these kinds" narrow what each route
+    # may match, so the limit is spent on records that count. Cut after the fusing (as it was), half
+    # of the first fifteen hits could belong to other projects and the answer came back short.
+    allowed = await _allowed_ids(pool, scope_project, scope_lineage, args.get("types"))
     _SQL = (
         "WITH handoffs AS MATERIALIZED (SELECT DISTINCT object_id FROM assertions_hot "
         "  WHERE is_current AND name = 'is_handoff' AND left(value #>> '{}', 200) = 'true'), "
@@ -530,6 +535,7 @@ async def _fn_search(pool: asyncpg.Pool, subject: uuid.UUID | None, args: dict[s
         "   AND o.status = 'active' "
         "   LEFT JOIN handoffs hh ON hh.object_id = o.id, tq "
         "  WHERE a.name IN (" + _FTS_FIELDS + ") "
+        "    AND ($3::uuid[] IS NULL OR o.id = ANY($3)) "
         "    AND to_tsvector('english', a.value #>> '{}') @@ tq.v "
         "  ORDER BY o.id, rank DESC), "
         # a hand-off already taken on is history, its content was carried on: it is SHOWN below
@@ -542,7 +548,7 @@ async def _fn_search(pool: asyncpg.Pool, subject: uuid.UUID | None, args: dict[s
         "SELECT top.*, ts_headline('english', top.text, tq.v, "
         "         'MaxWords=20, MinWords=8, MaxFragments=1') AS snippet "
         "FROM top, tq ORDER BY top.taken, top.rank DESC, top.id")
-    rows = await pool.fetch(_SQL, q, limit)
+    rows = await pool.fetch(_SQL, q, limit, allowed)
     lap("fts")
     relaxed = fuzzy = typo_timed_out = False
     # explicit syntax (quotes, OR, minus) means the asker KNEW the language: no route
@@ -575,7 +581,7 @@ async def _fn_search(pool: asyncpg.Pool, subject: uuid.UUID | None, args: dict[s
             own = [w.lower() for w in words]
             more = await pool.fetch(
                 _RELAX_SQL, [*own, *also], or_q, limit * 2 if collapse else limit,
-                [1.0] * len(own) + [_ALSO_W] * len(also))
+                [1.0] * len(own) + [_ALSO_W] * len(also), allowed)
             had_strict = bool(rows)
             have = {r["id"] for r in rows}  # strict hits (every word) lead, then the rest
             rest = [r for r in more if r["id"] not in have]
@@ -599,7 +605,7 @@ async def _fn_search(pool: asyncpg.Pool, subject: uuid.UUID | None, args: dict[s
         # only runs when both exact routes missed.
         trgm_words = [w.lower() for w in re.findall(r"[a-z0-9][a-z0-9-]{2,}", q.lower())]
         if trgm_words:
-            rows, typo_timed_out = await _trigram_rows(pool, trgm_words, limit)
+            rows, typo_timed_out = await _trigram_rows(pool, trgm_words, limit, allowed)
             fuzzy = bool(rows)
     lap("trigram")
     lex_hits = [
@@ -616,7 +622,7 @@ async def _fn_search(pool: asyncpg.Pool, subject: uuid.UUID | None, args: dict[s
     # THE SEMANTIC ROUTE runs beside the lexical resolution order, never instead of it: meaning
     # matches where words don't ('model downgrade' -> the warm-swap rulings). Closed (no
     # embedder / empty index / any error) it contributes nothing and costs nothing.
-    sem_hits = await _semantic_hits(pool, q, limit)
+    sem_hits = await _semantic_hits(pool, q, limit, allowed)
     lap("semantic")
     hits = _fuse_ranked(lex_hits, sem_hits, limit)
     if id_hits:
@@ -819,6 +825,7 @@ _RELAX_SQL = (
     "  FROM current_assertions a JOIN objects o ON o.id = a.object_id "
     "   AND o.status = 'active' "
     "  WHERE a.name IN (" + _FTS_FIELDS + ") "
+    "    AND ($5::uuid[] IS NULL OR o.id = ANY($5)) "
     "    AND to_tsvector('english', a.value #>> '{}') @@ tq.q) x), "
     # df is the same count the old form took, now read off the pairs
     "df AS (SELECT w, count(*) + 1 AS d FROM pairs GROUP BY w), "
@@ -981,14 +988,14 @@ _TYPO_BUDGET_MS = 3000
 
 
 async def _trigram_rows(
-    pool: asyncpg.Pool, words: list[str], limit: int,
+    pool: asyncpg.Pool, words: list[str], limit: int, allowed: list[uuid.UUID] | None = None,
 ) -> tuple[list[Any], bool]:
     """(rows, timed_out). The statement runs in its own transaction with a local
     statement_timeout, so the budget touches nothing else the search does."""
     try:
         async with pool.acquire() as conn, conn.transaction():
             await conn.execute(f"SET LOCAL statement_timeout = {int(_TYPO_BUDGET_MS)}")
-            return list(await conn.fetch(_TRGM_SQL, words, limit)), False
+            return list(await conn.fetch(_TRGM_SQL, words, limit, allowed)), False
     except asyncpg.QueryCanceledError:
         return [], True
 
@@ -1005,13 +1012,47 @@ _TRGM_SQL = (
     "  FROM current_assertions a JOIN objects o ON o.id = a.object_id "
     "   AND o.status = 'active' "
     "  WHERE a.name IN (" + _FTS_FIELDS + ") "
+    "    AND ($3::uuid[] IS NULL OR o.id = ANY($3)) "
     "    AND (SELECT min(word_similarity(words.w, a.value #>> '{}')) FROM words) > 0.4 "
     "  ORDER BY o.id, rank DESC), "
     "top AS (SELECT * FROM cand ORDER BY rank DESC, id LIMIT $2) "
     "SELECT top.*, left(top.text, 160) AS snippet FROM top ORDER BY top.rank DESC, top.id")
 
 
-async def _semantic_hits(pool: asyncpg.Pool, q: str, limit: int) -> list[dict[str, Any]]:
+async def _allowed_ids(
+    pool: asyncpg.Pool, project: str | None, lineage: str | None, types: Any,
+) -> list[uuid.UUID] | None:
+    """The records a scoped search may match (a project, a lineage, some kinds), or None when it
+    is not scoped. One read; each route then matches inside it."""
+    kinds = [t.strip() for t in (types.split(",") if isinstance(types, str) else types or [])
+             if str(t).strip()]
+    if not (project or lineage or kinds):
+        return None
+    where: list[str] = ["o.status = 'active'"]
+    params: list[Any] = []
+    if kinds:
+        params.append(kinds)
+        where.append(f"o.type = ANY(${len(params)}::text[])")
+    if project:
+        from src.orchestrator.capture import _resolve_repo
+
+        params.append(await _resolve_repo(pool, project))
+        where.append("EXISTS (SELECT 1 FROM links l2 JOIN objects p2 ON p2.id = l2.to_id "
+                     "WHERE l2.from_id = o.id AND l2.type = 'in_repo' "
+                     "AND (l2.valid_until IS NULL OR l2.valid_until > now()) "
+                     f"AND p2.id = ${len(params)} AND p2.status = 'active')")
+    if lineage:
+        params.append(lineage)
+        where.append("EXISTS (SELECT 1 FROM current_assertions sa WHERE sa.object_id = o.id "
+                     "AND sa.name = 'source_id' "
+                     f"AND sa.value #>> '{{}}' LIKE ${len(params)} || '%')")
+    rows = await pool.fetch("SELECT o.id FROM objects o WHERE " + " AND ".join(where), *params)
+    return [r["id"] for r in rows]
+
+
+async def _semantic_hits(
+    pool: asyncpg.Pool, q: str, limit: int, allowed: list[uuid.UUID] | None = None,
+) -> list[dict[str, Any]]:
     """The semantic route's hit list, testimony included: cosine candidates hydrated with
     the winner assertion behind each (object, field), ordered cos x grade x recency,
     the same epistemics as the SQL routes, applied python-side. [] when the route is closed."""
@@ -1020,7 +1061,12 @@ async def _semantic_hits(pool: asyncpg.Pool, q: str, limit: int) -> list[dict[st
     embedder = semantics.resolve_embedder()
     if embedder is None:
         return []
-    cands = await semantics.semantic_candidates(pool, embedder, q, k=limit * 2)
+    # scoped: look further down the list, then keep what is inside the scope
+    cands = await semantics.semantic_candidates(
+        pool, embedder, q, k=limit * 2 if allowed is None else max(limit * 2, 400))
+    if allowed is not None:
+        inside = set(allowed)
+        cands = [c for c in cands if c["object_id"] in inside][:limit * 2]
     if not cands:
         return []
     rows = await pool.fetch(
@@ -7669,6 +7715,8 @@ async def row_context(
             item["to"] = to_of[oid]
         if oid in where:
             item["project"] = where[oid]
+        elif kind[oid] in FOR_ALL:
+            item["for_all"] = True
         out[oid] = item
     return out
 

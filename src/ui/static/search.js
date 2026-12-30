@@ -124,7 +124,7 @@ function searchSettings(words) {
 function searchPages(words) {
   var pages = typeof SURFACE_PAGES !== 'undefined' ? SURFACE_PAGES.concat(typeof SURFACE_OVERLAYS !== 'undefined' ? SURFACE_OVERLAYS : []) : [];
   return pages.filter(function(p) { return searchHas(p[1] + ' page', words); })
-    .map(function(p) { return { cat: 'Everything', label: p[1], hint: 'Page', run: function() { return switchSurface(p[0]); } }; });
+    .map(function(p) { return { cat: 'Everything', label: p[1], hint: 'Page', sign: surfaceSign(p[0], 16), run: function() { return switchSurface(p[0]); } }; });
 }
 // Settings opens over the page at that setting: its section, the row in view and marked for a moment.
 async function openSettingAt(s) {

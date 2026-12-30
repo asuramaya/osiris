@@ -6655,20 +6655,15 @@ async def cmd_send(
     return 0
 
 
-def _decide_kind(given: str | None) -> str:
-    """The kind of a decision nobody named one for. On a small install a ruling is the
-    person's word, so it takes a person at a terminal; a command run by an agent or a
-    script has no terminal on its input, and what it records is a choice. The full
-    install keeps `ruling`: its agents answer to a person who sees every one."""
-    from src.missing import small_install
-
-    if given is not None:
-        return given
-    return "choice" if small_install() and not sys.stdin.isatty() else "ruling"
+def _decide_kind(given: str | None) -> str | None:
+    """The kind of a decision nobody named one for. A ruling is the person's word, so it takes a
+    person at a terminal; a command run by an agent or a script has no terminal on its input, and
+    what it records is a choice (`record_decision`'s own default)."""
+    return given or ("ruling" if sys.stdin.isatty() else None)
 
 
 async def cmd_decide(
-    summary: str, *, kind: str = "ruling", rationale: str | None = None,
+    summary: str, *, kind: str | None = None, rationale: str | None = None,
     repo: str | None = None, grounds: list[str] | None = None,
     protocol: str | None = None, supersedes: str | None = None,
     resolves: list[str] | None = None, obsoletes: list[str] | None = None,
@@ -6711,7 +6706,7 @@ async def cmd_decide(
 
     from src.actions.core import Actions
     from src.orchestrator import headline as headlines
-    from src.orchestrator.capture import record_decision
+    from src.orchestrator.capture import decision_kind, record_decision
 
     try:
         headline = headlines.checked(headline)
@@ -6768,6 +6763,7 @@ async def cmd_decide(
                 refute_id=_uuid1(refutes, "--refutes"),
                 unlinked_because=unlinked_because,
                 operator_authorized=operator_authorized, asked_by=asked_by)
+            kind = await decision_kind(pool, did)
             await headlines.put(Actions(pool), did, headline, actor)
         except ValueError as e:
             print(f"osiris decide: refused: {e}", file=sys.stderr)
@@ -10369,7 +10365,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_backup_settings = sub.add_parser(
         "backup-settings", description=_d(
-            "Read or write the backup configuration: the vault path, the five "
+            "Read or write the backup configuration: the vault path, the six "
             "backup-timer schedules, and off-box repositories. Called over the CLI; "
             "the same underlying functions the `backup_settings` tool and the "
             "console's config panel call."),
@@ -10541,8 +10537,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_decide.add_argument("--kind", default=None,
                           help="ruling|reset|override|rejection|choice. ruling is what the person "
                                "said; choice is what an agent settled itself. Left out, it is a "
-                               "ruling; on a small install only when typed at a terminal, "
-                               "otherwise a choice")
+                               "ruling when typed at a terminal, otherwise a choice")
     p_decide.add_argument("--rationale", default=None, help="the reasoning behind the summary")
     p_decide.add_argument("--repo", default=None,
                           help="the project this decision governs: the name of its folder, so "

@@ -7763,3 +7763,21 @@ async def test_a_decision_written_under_the_old_key_is_found_again_in_its_own_pr
     assert await record_decision(actions, words, repo="firstproj") == old
     assert await record_decision(actions, words, repo="secondproj") == other
     assert await record_decision(actions, words) == old  # without a project: as ever
+
+
+async def test_a_decision_without_a_kind_is_a_choice_and_never_the_persons_ruling(
+    actions: Actions,
+) -> None:
+    from src.orchestrator.capture import decision_kind
+
+    async def kind(words: str, **how: Any) -> str:
+        return await decision_kind(actions.pool, await record_decision(
+            actions, words, source="agent:t", repo="shed", **how))
+    assert await kind("Slate it is") == "choice"
+    assert await kind("The person wants slate", kind="ruling") == "ruling"
+    assert await kind("The person wants it soon", operator_authorized=True) == "ruling"
+    assert await kind("I may choose", kind="choice", operator_authorized=True) == "choice"
+    # written once more, with a reason and no kind: it stays what it was
+    assert await kind("The person wants slate", rationale="It lasts") == "ruling"
+    assert await kind("Slate it is", kind="reset") == "reset"
+    assert await kind("Slate it is") == "reset"

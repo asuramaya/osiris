@@ -125,7 +125,7 @@ WORDS: dict[str, Words] = {
     "daemon.no_regrow.enabled": Words("jobs", "Turn long-forgotten promises into plain tasks",
         "After 7 days past their date. Nothing is closed, and the owner is told."),
     "daemon.landing_audit.enabled": Words("jobs", "Point out work that never reached main",
-        "Opens an item for a branch left unmerged for 48 hours."),
+        "Keeps one item that lists every branch left unmerged for 48 hours."),
     "daemon.pit_watch.enabled": Words("jobs", "Notice when an agent does not answer its manager",
         "Tells you after a request has gone unread for a while."),
     "daemon.tree_ingest_alarm.enabled": Words("jobs", "Ask owners to add missing projects",

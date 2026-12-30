@@ -383,9 +383,9 @@ async def test_a_slow_search_logs_where_it_spent_its_time(
                     EvidenceClass.SELF_DECLARED.value)
     real = compositions._semantic_hits
 
-    async def slow(pool, q, limit):  # type: ignore[no-untyped-def]
+    async def slow(pool, q, limit, allowed=None):  # type: ignore[no-untyped-def]
         now[0] += 1.1
-        return await real(pool, q, limit)
+        return await real(pool, q, limit, allowed)
 
     monkeypatch.setattr(compositions, "_semantic_hits", slow)
     with caplog.at_level(logging.INFO, logger="osiris.compositions"):
@@ -410,9 +410,9 @@ async def test_the_typo_route_gives_up_after_its_budget_and_says_so(
     from src.orchestrator import compositions
 
     monkeypatch.setattr(compositions, "_TYPO_BUDGET_MS", 50)
-    # a stand-in for the slow scan: sleeps far past the budget, takes the same two parameters
+    # a stand-in for the slow scan: sleeps far past the budget, takes the same three parameters
     monkeypatch.setattr(compositions, "_TRGM_SQL",
-                        "SELECT pg_sleep(5), $1::text[] AS w, $2::int AS n")
+                        "SELECT pg_sleep(5), $1::text[] AS w, $2::int AS n, $3::uuid[] AS a")
     out = await _search(actions, "zzqqxxtypo")
     assert out["hits"] == []
     assert out["note"] == "typo search timed out; try fewer or exact words"
@@ -445,3 +445,31 @@ async def test_a_search_without_a_hit_says_when_this_install_does_not_search_by_
         assert "not what they mean" not in has.get("note", "")
     finally:
         semantics.set_embedder_for_tests(None)
+
+
+async def test_a_scoped_search_spends_its_limit_inside_the_scope(actions: Actions) -> None:
+    """'Only this project' narrows what every route may match: with five places and twelve equal
+    records in two projects, the five are all of the asked project (cut afterwards, a share of
+    them went to the other project and the answer came short). The same for the kind."""
+    from src.orchestrator.capture import record_decision
+
+    barn = [await record_decision(actions, f"the harvest ledger entry {i} of the barn",
+                                  repo="scopebarn") for i in range(6)]
+    for i in range(6):
+        await record_decision(actions, f"the harvest ledger entry {i} of the mill",
+                              repo="scopemill")
+
+    def spec(**kw: object) -> dict:
+        return {"op": "function", "name": "search",
+                "args": {"q": "harvest ledger entry", "limit": 5, **kw}}
+
+    loose = (await run_spec(actions.pool, spec(), None, name="search"))["items"]
+    assert len(loose["hits"]) == 5
+    scoped = (await run_spec(actions.pool, spec(project="scopebarn"), None, name="search"))["items"]
+    assert len(scoped["hits"]) == 5 and {h["id"] for h in scoped["hits"]} <= {str(b) for b in barn}
+    kind = (await run_spec(actions.pool, spec(project="scopebarn", types="Decision"), None,
+                           name="search"))["items"]
+    assert len(kind["hits"]) == 5
+    none = (await run_spec(actions.pool, spec(project="scopebarn", types=["Thread"]), None,
+                           name="search"))["items"]
+    assert none["hits"] == []

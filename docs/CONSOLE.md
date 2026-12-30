@@ -131,6 +131,16 @@ note for whoever comes next), then condenses.
   at that one). A new value counts at the next hand-over, and changing it condenses nothing. Osiris's
   point is at most nine tenths of the program's, so the hand-over comes first. **Condense now** does it at
   once; it never happens without you or the size.
+- **In the middle of a very long turn** the button says what it will do before you press it. The turn is
+  stopped at the next free moment (no call open, no helper, no background command; ten minutes are tried,
+  then nothing is stopped and the line says so), the agent is woken in the same chat with the same
+  model and permission mode and writes its hand-over, is condensed, and is told to go on. If the
+  hand-over does not come it is not condensed: it is told to go on. A call that has no known result is
+  named to it. A standing watch (a mail watch, say) does not hold the turn: it ends with the stop, and
+  the agent is told which watches ended, by their descriptions, to start them again. A stop is refused
+  where the chat shows another model or mode than the program would bring it back on, and an agent
+  that comes back looser is stopped again. **Go back to before the last cut**, in This chat, starts a copy of the chat as it was
+  just before the cut; the conversation comes back, not the files changed since.
 - **While it runs** the agent's mark is a ring, and a line at the foot of the chat says "Its memory is
   being condensed since 14:05" and who asked (you, Osiris at a number, or "it was full"). Nothing is
   asked of the agent meanwhile.
@@ -462,3 +472,13 @@ table work the same, with things to press large enough for a thumb. **Map** ther
 same picture, held upright: two fingers bring it nearer, a tap goes one step in, and a story, a conversation or
 **Details** opens over it, with **Back** at the top. What a thing is tied to stands under it in one column. **Every
 dot** needs a wider screen.
+
+## The program itself
+
+In the Work tab of Global, a line stands only when something needs doing: the login ends soon or ran
+out, an agent runs an older Claude Code than the one installed, or a newer Claude Code is published
+than the one installed (both numbers, and the command to type in a terminal, with **Copy**). When
+the newest is installed there is no line, whatever the last try to update said. The newest version is
+read once a day from the makers' public address (a plain GET that carries nothing about this
+computer); **Look again** reads it, and the login, at once. Nothing is signed in, updated or
+restarted from here.

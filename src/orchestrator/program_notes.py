@@ -18,7 +18,7 @@ from src.orchestrator import harness_process
 
 LOGIN_AGAIN_DAYS = 3
 LOGIN_KEPT = 300.0           # seconds a login answer is kept
-ATTEMPT_KEPT = 6 * 3600.0    # seconds the last try to update is kept (asking it is slow)
+RELEASE_KEPT = 24 * 3600.0   # seconds the newest published version is kept (one read a day)
 KEPT_FOR = timedelta(hours=1)   # how long the page believes what the worker kept
 _kept: dict[str, tuple[float, Any]] = {}
 
@@ -71,8 +71,11 @@ def _names(older: list[dict[str, Any]]) -> str:
     return ", ".join(names[:-1]) + " and " + names[-1] if len(names) > 1 else names[0]
 
 
-def version_lines(state: dict[str, Any], attempt: dict[str, str] | None) -> list[dict[str, str]]:
-    """Lines about the version: agents on an older one than is installed, and a failed update."""
+def version_lines(state: dict[str, Any], release: dict[str, str] | None = None
+                  ) -> list[dict[str, str]]:
+    """Lines about the version: agents on an older one than is installed, and the installed one
+    against the newest published. Nothing at all when the newest is installed, whatever the last
+    try to update said."""
     out: list[dict[str, str]] = []
     older = state.get("older") or []
     if state.get("known") and older:
@@ -84,13 +87,12 @@ def version_lines(state: dict[str, Any], attempt: dict[str, str] | None) -> list
                     "Restart them on their page when they are between turns; nothing is "
                     "restarted by itself.",
             "do": ""})
-    if attempt and attempt.get("result", "").lower().startswith("fail"):
-        try:
-            on = _day(datetime.fromisoformat(attempt["on"]))
-        except ValueError:
-            on = attempt["on"]
-        out.append({"kind": "version",
-                    "line": f"The last attempt to update Claude Code failed, on {on}.",
+    installed = state.get("current") or state.get("newest")
+    newest = (release or {}).get("version")
+    if installed and newest and harness_process._version_key(newest) > harness_process._version_key(
+            str(installed)):
+        out.append({"kind": "update",
+                    "line": f"Claude Code {installed} is installed; {newest} is the newest.",
                     "do": update_command()})
     return out
 
@@ -104,13 +106,16 @@ def _path() -> Path:
 
 
 async def refresh(rows: list[dict[str, Any]] | None = None, now: datetime | None = None,
-                  adapter: Any = None, path: Path | None = None) -> list[dict[str, str]]:
+                  adapter: Any = None, path: Path | None = None, *, again: bool = False
+                  ) -> list[dict[str, str]]:
     """Ask the program and keep the lines for the page: [{kind, line, do}], empty while all is
     well. Run by the worker once in a while, never by a page: a page starts no program. Any trouble
     in asking is a missing line, never a failure."""
     now = now or datetime.now(UTC)
     adapter = adapter or harness_process.ClaudeAdapter()
     out: list[dict[str, str]] = []
+    if again:                      # "Look again": what was kept is not believed
+        _kept.clear()
     try:
         if rows is None:
             rows = await harness_process.roster_strict()
@@ -118,8 +123,8 @@ async def refresh(rows: list[dict[str, Any]] | None = None, now: datetime | None
         if (line := login_line(state, now)) is not None:
             out.append(line)
         seen = await adapter.version(rows)
-        attempt = await _keep(f"attempt:{adapter.name}", ATTEMPT_KEPT, adapter.update_attempt)
-        out += version_lines(seen, attempt)
+        release = await _keep(f"release:{adapter.name}", RELEASE_KEPT, adapter.newest_release)
+        out += version_lines(seen, release)
     except Exception:  # noqa: BLE001 - a hiccup in asking must not take the worker with it
         return out
     target = path or _path()

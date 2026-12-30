@@ -144,7 +144,7 @@ function tbRowHtml(r) {
   return '<div class="tb-row" role="row" tabindex="0" data-story="' + tbEsc(r.id) + '" data-type="' + tbEsc(r.type) + '">' +
     '<span class="tb-t' + (tbToWords(r.to) || r.says || r.closed ? ' tb-mail' : '') + '" role="cell">' + (tbNew(r) ? '<i class="tb-dot" role="img" aria-label="New"></i>' : '') + tbAgentMark(r) + (tbToWords(r.to) ? '<span class="tb-tt">' + tbEsc(r.title) + '</span><span class="tb-to">' + tbEsc(tbToWords(r.to)) + '</span>' : r.says || r.closed ? '<span class="tb-tt">' + tbEsc(r.title) + '</span><span class="tb-to' + (r.says ? ' tb-says' : '') + '">' + tbEsc(r.says || 'closed') + '</span>' : tbEsc(r.title || r.display_label || r.label || r.canonical)) + '</span>' +
     '<span class="tb-m tb-who" role="cell">' + tbEsc(who) + '</span>' +
-    (tbAlone() ? '' : '<span class="tb-m tb-pj" role="cell">' + tbEsc(r.project || '') + '</span>') +
+    (tbAlone() ? '' : '<span class="tb-m tb-pj" role="cell">' + tbEsc(r.project || (r.for_all ? 'all projects' : '')) + '</span>') +
     '<span class="tb-m tb-kind" role="cell">' + tbEsc(tbUp(tbKindName(r.type))) + '</span>' +
     '<span class="tb-m tb-when" role="cell" title="' + tbEsc(day) + '">' + tbEsc(tbWhen(r)) + '</span></div>';
 }

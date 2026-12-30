@@ -43,6 +43,7 @@ from src.ingest.sessions import (
 )
 from src.orchestrator.offices import _default_office_root, is_bare_office_root
 from src.orchestrator.phase_clock import PhaseClock
+from src.orchestrator.project_identity import living_projects
 from src.orchestrator.swaps import classify_swap, swap_marker
 from src.parsers.base import EvidenceClass
 from src.parsers.evidence import confidence_for
@@ -298,9 +299,7 @@ async def lineage_works_in(pool: asyncpg.Pool, agent_id: str) -> dict[str, Any]:
         "JOIN objects p ON p.id=l.to_id AND p.type='SoftwareProject' "
         "WHERE l.type='works_in' AND (l.valid_until IS NULL OR l.valid_until > now())",
         root)
-    by_project = sorted({(r["canonical"].removeprefix("repo:"), r["id"]) for r in rows})
-    projects = [name for name, _id in by_project]
-    candidate_ids = [pid for _name, pid in by_project]
+    projects, candidate_ids = await living_projects(pool, [r["id"] for r in rows])
     resolved = projects[0] if len(projects) == 1 else None
     return {"root": root, "projects": projects, "candidate_ids": candidate_ids,
            "resolved": resolved}
@@ -336,9 +335,7 @@ async def lineage_works_in_at(
         "WHERE l.type='works_in' AND l.first_seen <= $2 "
         "AND (l.valid_until IS NULL OR l.valid_until > $2)",
         root, at)
-    by_project = sorted({(r["canonical"].removeprefix("repo:"), r["id"]) for r in rows})
-    projects = [name for name, _id in by_project]
-    candidate_ids = [pid for _name, pid in by_project]
+    projects, candidate_ids = await living_projects(pool, [r["id"] for r in rows])
     resolved = projects[0] if len(projects) == 1 else None
     return {"root": root, "projects": projects, "candidate_ids": candidate_ids,
            "resolved": resolved}

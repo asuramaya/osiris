@@ -35,7 +35,7 @@ mkdir -p ~/.config/systemd/user
 cp deploy/user/*.service deploy/user/*.socket ~/.config/systemd/user/
 systemctl --user daemon-reload
 uv run osiris soul-key init
-systemctl --user enable --now osiris-mcp.socket osiris-mcp osiris-worker osiris-pulse osiris-console osiris-manager
+systemctl --user enable --now osiris-mcp.socket osiris-console.socket osiris-mcp osiris-worker osiris-pulse osiris-console osiris-manager
 
 # keep them running after you log out
 loginctl enable-linger "$USER"

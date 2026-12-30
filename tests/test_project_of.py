@@ -156,3 +156,33 @@ async def test_project_of_falls_through_when_the_worktree_parent_is_not_yet_regi
                           anchor_cwd=str(tmp_path / "elsewhere2"))
 
     assert await project_of(actions.pool, agent, cwd=str(wt)) is None
+
+
+async def test_a_new_record_of_a_line_with_several_projects_is_the_one_its_seat_is_in_charge_of(
+    actions: Actions, tmp_path: Path,
+) -> None:
+    from src.orchestrator.capture import resolve_repo_default
+    from src.orchestrator.charter import set_charter
+
+    now, pool = datetime.now(UTC), actions.pool
+    homes = {}
+    for name in ("shed", "barn", "mill"):
+        homes[name] = await actions.create_or_find_object("SoftwareProject", f"repo:{name}", "test")
+        await actions.assert_property(homes[name], "name", name, "test", now, 0.9)
+    agent = await _seated(actions, handle="Ada", house="shed", anchor_cwd=str(tmp_path))
+    seat = await pool.fetchval("SELECT canonical FROM objects WHERE type='Seat'")
+    for who, where in ((agent, "shed"), (f"{agent}-ii", "barn")):
+        one = await actions.create_or_find_object("Agent", who, "test")
+        await actions.create_link(one, homes[where], "works_in", "test", now, 0.9,
+                                  evidence_class="self_declared")
+
+    async def default(**how: bool) -> tuple[str | None, list[str]]:
+        got = await resolve_repo_default(pool, None, agent, None, **how)
+        assert got["repo_defaulted"] is (got["repo"] is not None)
+        return got["repo"], got["lineage_projects"]
+    several = ["barn", "shed"]
+    assert await default() == (None, several)                       # in charge of nothing
+    for charge, answer in ((["mill"], None), (["barn", "shed"], None), (["barn"], "barn")):
+        await set_charter(actions, seat, charge, actor="test")
+        assert await default() == (answer, several), charge
+    assert await default(by_charge=False) == (None, several)        # a repair of old records

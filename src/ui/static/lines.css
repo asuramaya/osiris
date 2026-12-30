@@ -352,3 +352,16 @@ button.mb-where:hover { text-decoration: underline; }
   .mb-tolist { display: inline-flex; margin-right: 8px; }
   .talk.place-messages .det-tabs { display: none; }
 }
+#ov-now, #ov-since { margin: 8px 8px 0; background: var(--panel); border-radius: 8px; padding: 0 12px 8px; }
+#ov-now:empty, #ov-since:empty { display: none; }
+.gn .tb-h { margin: 0 -12px; padding: 12px 12px 6px; }
+/* Global, Now: the name and the one sentence on what an agent does now */
+.gn { margin-top: 8px; }
+.gn-row { display: grid; grid-template-columns: minmax(96px, 22%) minmax(0, 1fr); gap: 0 12px; width: 100%; min-height: 32px; padding: 6px 8px; text-align: left; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+.gn-row:hover { background: var(--chip); }
+.gn-name { font-weight: 600; color: var(--text-strong); overflow-wrap: anywhere; }
+.gn-name small { font-weight: 400; font-size: 12px; color: var(--muted); }
+.gn-says { min-width: 0; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.gn-state { color: var(--text); }
+.gn-words { color: var(--muted); }
+@media (max-width: 720px) { .gn-row { grid-template-columns: minmax(0, 1fr); } }

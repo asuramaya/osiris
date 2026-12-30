@@ -122,12 +122,12 @@ async def test_the_persons_words_stand_until_the_person_replaces_them(say: Say, 
 async def test_only_what_was_filed_as_the_persons_word_is_shown_as_it(
     actions: Actions, say: Say, tmp_path: Path, monkeypatch: Any,  # noqa: F811
 ) -> None:
-    """In the full server a decision without a kind is a ruling, and a file can claim anything."""
+    """The full server filed a decision without a kind as a ruling for long, and a file can claim anything."""
     from src.orchestrator import capture, open_format
 
     folder = tmp_path / "widget"
     await _tell(say, folder, {"kind": "choice", "summary": "My own idea"}, {"summary": "No kind given"})
-    await capture.record_decision(actions, "Written through the full server", repo="widget", source="agent:full")
+    await capture.record_decision(actions, "Written through the full server", kind="ruling", repo="widget", source="agent:full")
     # from a file: the mark is not carried, no link says who ruled, and it would arrive only as a claim
     assert not open_format.name_allowed(about.SAID) and "ruled_by" not in open_format.LINK_TYPES
     assert open_format.stored_name(about.SAID) != about.SAID

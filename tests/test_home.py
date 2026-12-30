@@ -220,7 +220,7 @@ def test_every_page_in_the_menu_can_be_noted_as_visited() -> None:
     from src.api.app import VisitBody
 
     js = (Path(__file__).parent.parent / "src" / "ui" / "static" / "surfaces.js").read_text()
-    menu = re.findall(r"\['(\w+)', '[A-Z]\w+', '\\u", js)
+    menu = re.findall(r"\['(\w+)', '[A-Z]\w+', '\w+'\]", js)
     assert menu == ["conversations", "messages", "browse", "backups", "settings"]
     # the server still knows the old names too, for visits noted by an older page
     assert set(menu) <= set(get_args(VisitBody.model_fields["page"].annotation))

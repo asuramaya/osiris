@@ -14,10 +14,10 @@ const CHIN_POLL_MS = 15000, CHIN_SAY_MS = 9000, CHIN_PLAN_WARN = 90;
 const CHIN_ITEMS = [
   { key: 'agents', label: 'Agents working and idle', glyph: '\u25B6', rank: 2, go: 'conversations', open: 'Agents' },
   { key: 'needs', label: 'What is for you', glyph: '\u2691', rank: 1, go: 'needs', open: 'what is for you' },
-  { key: 'unread', label: 'Unread messages', glyph: '\u2709', rank: 3, go: 'mail', open: 'Mail' },
+  { key: 'unread', label: 'Unread messages', glyph: '\u2709', sign: 'messages', rank: 3, go: 'mail', open: 'Mail' },
   { key: 'plan', label: 'Claude plan used', glyph: '\u25D0', rank: 4, go: 'sheet', open: 'the details' },
-  { key: 'backup', label: 'Last backup', glyph: '\u26C1', rank: 5, go: 'backups', open: 'Backups' },
-  { key: 'settings', label: 'Settings', glyph: '\u2699', rank: 6, go: 'settings', open: 'Settings' },
+  { key: 'backup', label: 'Last backup', glyph: '\u26C1', sign: 'backups', rank: 5, go: 'backups', open: 'Backups' },
+  { key: 'settings', label: 'Settings', glyph: '\u2699', sign: 'settings', rank: 6, go: 'settings', open: 'Settings' },
 ];
 const CHIN_ORDER = CHIN_ITEMS.map(function(i) { return i.key; });
 const CHIN_SIZES = [['auto', 'Automatic'], ['icons', 'Icons'], ['words', 'Words']];
@@ -187,7 +187,7 @@ function chinBarHtml(m, old) {
     var pl = k === 'plan' && m.facts.plan, some = pl ? 'pct-' + pctLevel(Math.max(pl.five_hour || 0, pl.seven_day || 0)) : m.facts[k] && m.facts[k].n ? 'chin-some' : '';
     if (pl) words = pctWords(words);
     return '<button type="button" class="chin-item chin-' + k + (some ? ' ' + some : '') + (f.words.indexOf('could not be read') >= 0 ? ' chin-unknown' : '') + '" data-chin="' + k + '" aria-label="' + homeText(f.say + ' Open ' + it.open + '.') + '" title="' + homeText(it.label) + '">' +
-      '<span class="chin-glyph" aria-hidden="true">' + (k === 'agents' ? '\u25CF' : it.glyph) + '</span>' + (text ? '<span class="chin-text">' + words + '</span>' : '') + '</button>';
+      '<span class="chin-glyph" aria-hidden="true">' + (k === 'agents' ? '\u25CF' : typeof surfaceSign === 'function' && SURFACE_SIGNS[it.sign] ? surfaceSign(it.sign, 14) : it.glyph) + '</span>' + (text ? '<span class="chin-text">' + words + '</span>' : '') + '</button>';
   }).join('') + '</div>';
   out += '<button type="button" class="chin-more" data-chin="more" aria-haspopup="dialog" aria-label="More: everything in full words, and choose what this bar shows"' +
     (m.more.length ? ' title="' + m.more.length + ' more"' : '') + '><span class="chin-glyph" aria-hidden="true">\u22EF</span><span class="chin-text">' + (m.more.length ? 'More' : '') + '</span></button>';

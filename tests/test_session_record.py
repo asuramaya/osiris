@@ -224,7 +224,7 @@ async def test_a_running_session_is_given_the_words_and_never_copied(
     async def job_for(ids: set[str]) -> dict[str, str]:
         return {"short": SID[:8]}
 
-    async def reply(job: object, text: str) -> bool:
+    async def reply(job: object, text: str, **_: object) -> bool:
         said.append(text)
         return takes
 

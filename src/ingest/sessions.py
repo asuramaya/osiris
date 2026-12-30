@@ -1422,14 +1422,14 @@ def parse_session_yield(raw: str) -> SessionYield:
         summary = _clean_sentence(d.get("summary"))
         if summary is None:
             continue
-        kind = str(d.get("kind", "ruling")).strip().lower()
+        kind = str(d.get("kind", "choice")).strip().lower()
         rationale = d.get("rationale")
         rat = rationale if isinstance(rationale, str) and rationale.strip() else ""
         if rat and credential_shaped(rat):
             rat = ""
         y.decisions.append({
             "summary": summary,
-            "kind": kind if kind in _KINDS else "ruling",
+            "kind": kind if kind in _KINDS else "choice",
             "rationale": " ".join(rat.split())[:600],
         })
     for item in data.get("threads_opened", []) or []:

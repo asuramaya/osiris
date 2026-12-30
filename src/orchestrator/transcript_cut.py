@@ -74,6 +74,84 @@ def _line_of(fh: Any, offset: int) -> tuple[int, bytes] | None:
     return start, line
 
 
+_SCAN_TAIL = 1024 * 1024    # of the end of a file, how much `scan_end` reads
+
+
+def _blocks(line: bytes) -> list[dict[str, Any]] | None:
+    """The blocks of a line of the agent's or the person's words, or None for any other line."""
+    obj = _parsed(line)
+    if obj is None or obj.get("type") not in ("user", "assistant"):
+        return None
+    content = (obj.get("message") or {}).get("content")
+    return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+
+
+def scan_end(path: Path, upto: int | None = None) -> dict[str, Any] | None:
+    """What the end of the file (or the end of the part before byte `upto`) says about calls:
+    {open: [{name, what}] (calls with no result yet), last_free: where the last line of words
+    starts after which no call was open, or None, line_free: whether the line that starts at
+    `upto` is such a line}. None when the file cannot be read. Only the last megabyte is read; a
+    call from before that is not seen."""
+    try:
+        with path.open("rb") as fh:
+            size = fh.seek(0, os.SEEK_END)
+            end = size if upto is None else min(size, upto)
+            start = max(0, end - _SCAN_TAIL)
+            fh.seek(start)
+            raw = fh.read(end - start)
+            if upto is not None and upto < size:
+                fh.seek(upto)
+                raw += fh.readline(_BIGGEST_LINE)
+    except OSError:
+        return None
+    pieces = raw.split(b"\n")
+    if start > 0:
+        pieces = pieces[1:]                 # it began in the middle of a line
+        start += len(raw.split(b"\n")[0]) + 1
+    open_calls: dict[str, dict[str, str]] = {}
+    last_free: int | None = None
+    line_free = False
+    at = start
+    for piece in pieces:
+        here, at = at, at + len(piece) + 1
+        blocks = _blocks(piece) if piece else None
+        if blocks is None:
+            continue
+        for b in blocks:
+            if b.get("type") == "tool_use" and b.get("id"):
+                given = b.get("input")
+                what = given.get("description") if isinstance(given, dict) else ""
+                open_calls[str(b["id"])] = {"name": str(b.get("name") or "a tool"),
+                                            "what": str(what or "")[:100]}
+            elif b.get("type") == "tool_result":
+                open_calls.pop(str(b.get("tool_use_id") or ""), None)
+        if not open_calls:
+            last_free = here
+            line_free = upto is not None and here == upto
+    return {"open": list(open_calls.values()), "last_free": last_free, "line_free": line_free}
+
+
+def cut_at_free_line(path: Path, offset: int) -> Cut:
+    """The cut that ends with the line of words that starts at byte `offset`, inside a turn: only
+    where no call was open after it (a call and its result stay together). Raises CannotCut in
+    plain words otherwise."""
+    not_here = CannotCut("A copy cannot end there: a call was still open at that point.")
+    with path.open("rb") as fh:
+        first = _line_of(fh, offset)
+        if first is None:
+            raise CannotCut("That is not a message of this chat, so nothing can be copied from it.")
+        start, line = first
+        count = _count_lines(fh, start) + 1
+    obj = _parsed(line)
+    if start != offset or obj is None or obj.get("type") not in ("user", "assistant"):
+        raise CannotCut("That is not a message of this chat, so nothing can be copied from it.")
+    ended = obj.get("timestamp")
+    seen = scan_end(path, start)
+    if seen is None or not seen["line_free"]:
+        raise not_here
+    return Cut(end=start + len(line), inside_turn=True, ended_at=_iso(ended), lines=count)
+
+
 def cut_after_turn(path: Path, offset: int) -> Cut:
     """The cut for the message that starts at byte `offset` of the file at `path`. Raises
     CannotCut in plain words where there is no such message or its turn has not finished."""

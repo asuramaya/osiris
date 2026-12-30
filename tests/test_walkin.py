@@ -257,7 +257,7 @@ async def test_promote_visitor_authorizes_via_a_ruling_citation(
     # own default), and the text must literally NAME the write it authorizes.
     ruling_id = await record_decision(
         actions, "operator ruling: promote_visitor is authorized for this recurring "
-        "visitor", source="test")
+        "visitor", kind="ruling", source="test")
 
     out = await promote_visitor(
         actions.pool, target="agent:vis00005", handle="Newbie3",
@@ -288,7 +288,8 @@ async def test_promote_visitor_refuses_a_ruling_that_does_not_name_the_write(
 
     await _visitor_seen(actions, "agent:vis00010")
     ruling_id = await record_decision(
-        actions, "Osiris HAS HANDS, admitted and governed", source="test")
+        actions, "Osiris HAS HANDS, admitted and governed", kind="ruling",
+        source="test")
     out = await promote_visitor(
         actions.pool, target="agent:vis00010", handle="Newbie10",
         because="citing an unrelated ruling", actor="agent:randomer4",

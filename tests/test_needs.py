@@ -227,3 +227,103 @@ async def test_an_agent_that_waits_at_its_prompt_and_mailed_the_same_question_is
     assert cy["also"] == [{"source": "request", "id": "9", "acts": ["answer"]}]
     assert set(cy["acts"]) == {"send", "answer"}
     assert out["needs_you"] == 2
+
+
+async def test_the_needs_list_is_sent_whole_once_and_then_as_not_changed(
+        actions: Actions, monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+    from src.api.app import create_app, get_pool
+
+    monkeypatch.delenv("OSIRIS_TEST_ANY_HOST", raising=False)
+    app = create_app()
+    app.dependency_overrides[get_pool] = lambda: actions.pool
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 5)),
+                                 base_url="http://127.0.0.1:8011", timeout=60) as c:
+        first = await c.get("/needs")
+        tag = first.headers["etag"]
+        assert first.status_code == 200 and "needs_you" in first.json()
+        assert first.headers["cache-control"] == "private, no-cache" and len(first.content) > 100
+        again = await c.get("/needs", headers={"If-None-Match": tag})
+        assert again.status_code == 304 and again.content == b"" and again.headers["etag"] == tag
+        other = await c.get("/needs", headers={"If-None-Match": '"something-else"'})
+        assert other.status_code == 200 and other.content == first.content
+    await app.state.warm.close()
+
+
+def test_a_list_asked_every_eight_seconds_is_worked_out_every_other_asking() -> None:
+    """An answer kept for 9 s, against an open page that asks every 8 s (a fake clock)."""
+    import asyncio
+    import time
+
+    from src.api import app as app_mod
+    from src.api.warm_cache import WarmCache
+
+    async def run(ttl: float) -> int:
+        cache, now, worked = WarmCache(), [1000.0], [0]
+        real = time.monotonic
+        time.monotonic = lambda: now[0]  # type: ignore[assignment]
+        try:
+            async def compute() -> int:
+                worked[0] += 1
+                return worked[0]
+            for _ in range(8):             # a minute of asking, every 8 seconds
+                await cache.cached("k", compute, ttl=ttl)
+                now[0] += 8.0
+        finally:
+            time.monotonic = real
+        return worked[0]
+
+    assert app_mod.POLL_KEPT > 8.0
+    assert asyncio.run(run(5.0)) == 8                   # before: worked out at every asking
+    assert asyncio.run(run(app_mod.POLL_KEPT)) == 4     # after: at every second asking
+
+
+async def test_the_mail_list_is_worked_out_once_for_eight_askings_and_again_at_news(
+        actions: Actions, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Kept a minute under a key of what it shows: no news is a lookup, a new message and a read
+    mark each show at the very next asking."""
+    import asyncio
+
+    import httpx
+    from src.api import app as app_mod
+    from src.api.app import create_app, get_pool
+    from src.orchestrator import messages
+
+    monkeypatch.delenv("OSIRIS_TEST_ANY_HOST", raising=False)
+    worked = [0]
+    real = messages.list_exchanges
+
+    async def counted(*a: Any, **kw: Any) -> Any:
+        worked[0] += 1
+        return await real(*a, **kw)
+
+    monkeypatch.setattr(messages, "list_exchanges", counted)
+    pool = actions.pool
+    app = create_app()
+    app.dependency_overrides[get_pool] = lambda: pool
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 5)),
+                                 base_url="http://127.0.0.1:8011", timeout=60) as c:
+        for _ in range(8):
+            assert (await c.get("/messages")).status_code == 200
+        assert worked[0] == 1                                   # eight askings, one working out
+        mid = await pool.fetchval(
+            "INSERT INTO fleet_messages (from_agent, to_agent, body) "
+            "VALUES ('agent:aaaa0001', 'agent:bbbb0002', 'hello Bo') RETURNING id")
+        await c.get("/messages")
+        assert worked[0] == 2                                   # a new message: at the next asking
+        await pool.execute(
+            "INSERT INTO message_recipients (message_id, agent_id) VALUES ($1, 'agent:bbbb0002')",
+            mid)
+        before = await app_mod.change_stamp(pool)
+        await pool.execute("UPDATE message_recipients SET read_at = now() WHERE message_id = $1",
+                           mid)
+        for _ in range(60):             # the database shows its own counts within about a second
+            if await app_mod.change_stamp(pool) != before:
+                break
+            await asyncio.sleep(0.25)
+        n = worked[0]
+        await c.get("/messages")
+        assert worked[0] == n + 1                               # a read mark: at the next asking
+        await c.get("/messages")
+        assert worked[0] == n + 1
+    await app.state.warm.close()

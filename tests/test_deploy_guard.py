@@ -1977,11 +1977,9 @@ async def test_the_audit_closes_nothing_that_is_somebody_elses(
         resolve_thread,
     )
 
-    for n in range(3):
-        _git(main_repo, "checkout", "-q", "-b", f"wip-own{n}", "main")
-        _file_commit(main_repo, f"own{n}", "2020-01-01T00:00:00")
-    _git(main_repo, "checkout", "-q", "main")
-    given, reworded, reopened = (await landing_audit(actions, main_repo))["obligations"]
+    given, reworded, reopened = [str(await open_thread(
+        actions, f"LANDING AUDIT: branch 'wip-own{n}' has sat unmerged into main",
+        kind="obligation", source="landing-auditor")) for n in range(3)]
     await assign_thread(actions, given, owner="ada", because=None, source="analyst:operator")
     await correct_thread_summary(actions, reworded, "Look at this one", source="agent:t")
     await resolve_thread(actions, reopened, because="x", source="analyst:operator")
@@ -1990,8 +1988,6 @@ async def test_the_audit_closes_nothing_that_is_somebody_elses(
     typed = str(await open_thread(
         actions, "LANDING AUDIT: branch 'wip-own0' has sat unmerged, says an agent",
         source="agent:t"))
-    for n in range(3):
-        _git(main_repo, "branch", "-D", f"wip-own{n}")
     assert (await landing_audit(actions, main_repo))["closed"] == []
     for tid in (given, reworded, reopened, typed):
         assert await _status(actions, tid) == "open"
@@ -2077,67 +2073,118 @@ async def test_landing_audit_mints_one_obligation_and_is_idempotent(
     assert second["obligations"] == first["obligations"]  # same Thread, not a duplicate
 
 
-async def test_landing_audit_never_reopens_a_stale_branch_thread_a_human_resolved(
+async def _words(actions: Actions, tid: str) -> dict[str, Any]:
+    rows = await actions.pool.fetch(
+        "SELECT DISTINCT ON (name) name, value FROM current_assertions WHERE object_id=$1 "
+        "ORDER BY name, confidence DESC, observed_at DESC, id DESC", uuid.UUID(tid))
+    return {r["name"]: r["value"] for r in rows}
+
+
+def _waits(repo: Path, *branches: str) -> None:
+    for b in branches:
+        _git(repo, "checkout", "-q", "-b", b, "main")
+        _file_commit(repo, b, "2020-01-01T00:00:00")
+    _git(repo, "checkout", "-q", "main")
+
+
+async def test_all_branches_that_wait_are_one_note_brought_up_to_date_in_place(
     actions: Actions, main_repo: Path,
 ) -> None:
-    """A live finding, generalized: `open_thread` is idempotent on the summary hash, a
-    repeated `landing_audit` run against the SAME
-    still-stale branch used to unconditionally re-assert status='open' on the identical
-    Thread, silently overriding a human's own resolve every subsequent run. A resolved
-    specimen must stay resolved, picking up an annotation instead."""
+    from src.orchestrator.capture import open_thread
+
+    old = str(await open_thread(        # from when each branch had a note of its own
+        actions, "LANDING AUDIT: branch 'wip-a' has sat unmerged into main for longer",
+        kind="obligation", source="landing-auditor"))
+    _waits(main_repo, "wip-b", "wip-a")
+    out = await landing_audit(actions, main_repo)
+    [tid] = out["obligations"]
+    assert out["closed"] == [old]
+    said = await _words(actions, tid)
+    assert said["headline"] == "2 branches wait to be landed"
+    assert said["corrected_summary"].endswith("no open work names them: wip-a, wip-b.")
+    count = "SELECT count(*) FROM assertions WHERE object_id=$1"
+    before = await actions.pool.fetchval(count, uuid.UUID(tid))
+    assert (await landing_audit(actions, main_repo))["obligations"] == [tid]
+    assert await actions.pool.fetchval(count, uuid.UUID(tid)) == before     # nothing new, no word
+
+    _waits(main_repo, "wip-c")
+    _git(main_repo, "branch", "-D", "wip-a", "wip-b")
+    out = await landing_audit(actions, main_repo)
+    assert (out["obligations"], out["closed"]) == ([tid], [])
+    said = await _words(actions, tid)
+    assert (said["headline"], said["branches"]) == ("1 branch waits to be landed", ["wip-c"])
+    assert said["corrected_summary"].endswith("names it: wip-c.")
+    _git(main_repo, "branch", "-D", "wip-c")
+    out = await landing_audit(actions, main_repo)
+    assert (out["obligations"], out["closed"]) == ([], [tid])
+
+
+async def test_a_list_closed_by_hand_is_not_told_again_but_a_new_branch_is(
+    actions: Actions, main_repo: Path,
+) -> None:
     from src.orchestrator.capture import resolve_thread
 
-    _git(main_repo, "checkout", "-q", "-b", "wip-resolved-lane")
-    _commit_dated(main_repo, "old, unclaimed", "2020-01-01T00:00:00")
-    _git(main_repo, "checkout", "-q", "main")
-
-    first = await landing_audit(actions, main_repo)
-    assert len(first["obligations"]) == 1
-    tid = first["obligations"][0]
-    await resolve_thread(actions, tid, because="acceptable, leaving as-is",
-                         source="agent:human-reviewer")
-
-    second = await landing_audit(actions, main_repo)
-    assert second["obligations"] == [tid]  # same thread, not a duplicate
-
-    status = await actions.pool.fetchval(
-        "SELECT a.value #>> '{}' FROM current_assertions a "
-        "WHERE a.object_id=$1 AND a.name='status' "
-        "ORDER BY a.confidence DESC, a.observed_at DESC LIMIT 1", uuid.UUID(tid))
-    assert status == "resolved", "a human's resolve must never be silently overridden"
-    note = await actions.pool.fetchval(
-        "SELECT a.value #>> '{}' FROM current_assertions a "
-        "WHERE a.object_id=$1 AND a.name LIKE 'note:%' LIMIT 1", uuid.UUID(tid))
-    assert note is not None and "still present" in note
+    _waits(main_repo, "wip-a", "wip-b")
+    [first] = (await landing_audit(actions, main_repo))["obligations"]
+    await resolve_thread(actions, first, because="they may wait", source="agent:reviewer")
+    for _ in range(2):
+        out = await landing_audit(actions, main_repo)
+        assert (out["obligations"], out["closed"]) == ([], [])
+    assert not [k for k in await _words(actions, first) if k.startswith("note:")]
+    _waits(main_repo, "wip-c")
+    [second] = (await landing_audit(actions, main_repo))["obligations"]
+    assert second != first and (await _words(actions, second))["branches"] == ["wip-c"]
+    assert (await landing_audit(actions, main_repo))["obligations"] == [second]
+    assert await _status(actions, first) == "resolved"
 
 
-async def test_landing_audit_says_so_once_on_a_resolved_thread_not_every_run(
+async def test_a_claim_note_closed_by_hand_stays_closed_and_is_told_once(
     actions: Actions, main_repo: Path,
 ) -> None:
-    """Live: 5,151 "still present" notes, a fresh one on every resolved branch thread each
-    run (156 on each of 12 threads). A resolved thread whose branch is still stale is told
-    once; later runs add nothing until something changes the thread's status again."""
+    """Live: 5,151 "still present" notes, a fresh one on every closed note each run."""
     from src.orchestrator.capture import resolve_thread, thread_notes
 
-    _git(main_repo, "checkout", "-q", "-b", "wip-said-once")
-    _commit_dated(main_repo, "old, unclaimed", "2020-01-01T00:00:00")
+    _git(main_repo, "checkout", "-q", "-b", "wip-claimed")
+    _commit(main_repo, "young work")
     _git(main_repo, "checkout", "-q", "main")
+    obj = await actions.create_or_find_object("Decision", "decision:claims", "agent:t")
+    await actions.assert_property(obj, "summary", "merge wip-claimed: in, all green", "agent:t",
+                                  datetime.now(UTC), 0.9, evidence_class="self_declared")
+    [tid] = (await landing_audit(actions, main_repo))["obligations"]
+    for told in (1, 2):     # closing it once more is a new fact: told once more
+        await resolve_thread(actions, tid, because="as it is", source="agent:reviewer")
+        for _ in range(3):
+            assert (await landing_audit(actions, main_repo))["obligations"] == [tid]
+        assert await _status(actions, tid) == "resolved"
+        notes = await thread_notes(actions.pool, uuid.UUID(tid))
+        assert len([n for n in notes if "still present" in n["note"]]) == told
 
-    first = await landing_audit(actions, main_repo)
-    tid = first["obligations"][0]
-    await resolve_thread(actions, tid, because="acceptable, leaving as-is",
-                         source="agent:human-reviewer")
-    for _ in range(4):
-        again = await landing_audit(actions, main_repo)
-        assert again["obligations"] == [tid]  # the same thread id every run, told or not
-    notes = await thread_notes(actions.pool, uuid.UUID(tid))
-    assert len([n for n in notes if "still present" in n["note"]]) == 1
 
-    # a new close after a reopen is a new fact: it is told once more
-    await resolve_thread(actions, tid, because="again", source="agent:human-reviewer")
-    await landing_audit(actions, main_repo)
-    notes = await thread_notes(actions.pool, uuid.UUID(tid))
-    assert len([n for n in notes if "still present" in n["note"]]) == 2
+async def test_a_note_of_the_audit_goes_to_the_lead_of_its_project_and_stays_with_who_has_it(
+    actions: Actions, main_repo: Path,
+) -> None:
+    from src.orchestrator.capture import assign_thread
+
+    now = datetime.now(UTC)
+    shed = await actions.create_or_find_object("SoftwareProject", "repo:shed", "test")
+    for name, value in (("name", "The Shed"), ("on_disk_path", str(main_repo))):
+        await actions.assert_property(shed, name, value, "test", now, 0.9,
+                                      evidence_class="self_declared")
+    lead, hand = [await actions.create_or_find_object("Seat", s, "test")
+                  for s in ("seat:1ead", "seat:4a4d")]
+    for seat in (hand, lead):
+        await actions.create_link(seat, shed, "governs", "test", now, 0.9,
+                                  evidence_class="self_declared")
+    await actions.create_link(hand, lead, "managed_by", "test", now, 0.9,
+                              evidence_class="self_declared")
+    _waits(main_repo, "wip-a")
+    [tid] = (await landing_audit(actions, main_repo))["obligations"]
+    assert (await _words(actions, tid))["owner"] == "seat:1ead"
+    await assign_thread(actions, tid, owner="seat:4a4d", because=None, source="seat:1ead")
+    _waits(main_repo, "wip-b")
+    assert (await landing_audit(actions, main_repo))["obligations"] == [tid]
+    said = await _words(actions, tid)
+    assert (said["owner"], said["branches"]) == ("seat:4a4d", ["wip-a", "wip-b"])
 
 
 async def test_landing_audit_skips_a_branch_an_open_held_work_thread_already_claims(
@@ -2212,7 +2259,7 @@ async def test_landing_audit_heartbeat_mints_when_flag_on_replaying_a_stranded_b
 
     minted = await actions.pool.fetch(
         "SELECT o.id FROM objects o "
-        "JOIN current_assertions a ON a.object_id=o.id AND a.name='summary' "
+        "JOIN current_assertions a ON a.object_id=o.id AND a.name='corrected_summary' "
         "WHERE o.type='Thread' AND a.value #>> '{}' ILIKE '%wip-hook-flip%'")
     assert len(minted) == 1  # idempotent: one Thread, never a duplicate obligation
 

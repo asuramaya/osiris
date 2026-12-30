@@ -49,7 +49,7 @@ function outboxCondensing(session) {
   var list = typeof talkSessions === 'function' ? talkSessions() : [];
   var s = list.find(function(x) { return String(x.id) === String(session); });
   var phase = s && s.condense_act ? s.condense_act.phase : '';   // settling and condensing as one act: words wait while it saves and while it condenses; not while it waits for the turn to end (the agent is at work and takes them as always), nor where the person must choose
-  return !!s && (s.state === 'condensing' || !!s.condensing || phase === 'saving' || phase === 'condensing');
+  return !!s && (s.state === 'condensing' || !!s.condensing || phase === 'saving' || phase === 'condensing' || phase === 'stopping' || phase === 'waking');
 }
 // Take the words in: they wait. `why` is 'away' (no console) or 'condensing'.
 function outboxHold(cid, path, body, why, opts) {

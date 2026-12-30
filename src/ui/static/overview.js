@@ -210,7 +210,7 @@ function overviewPaint() {
   if (scope.kind === 'project' && !tableOn && typeof projectPaint === 'function') { OV.shell = ''; projectPaint(); return; }   // a project is its conversation (projectpage.js), or its table   // a project is its conversation (projectpage.js)
   var shell = scope.kind + ':' + (scope.id || '');
   if (OV.shell !== shell || !document.getElementById('ov')) {
-    OV.shell = shell; OV.sig = {}; OV.cur = null; OV.later = null; OV.line = null; box.innerHTML = '<div class="ov ov-' + scope.kind + '" id="ov">' + (scope.kind === 'system' ? '<div id="ov-sys"></div>' : '') + '<div id="ov-flow"></div>' + (tableOn ? tableShell() : '') + '<p class="ov-flash" id="ov-flash" role="status"></p></div>'; box.scrollTop = box.scrollHeight;
+    OV.shell = shell; OV.sig = {}; OV.cur = null; OV.later = null; OV.line = null; box.innerHTML = '<div class="ov ov-' + scope.kind + '" id="ov">' + (scope.kind === 'system' ? '<div id="ov-sys"></div>' : '') + '<div id="ov-flow"></div>' + (scope.kind === 'global' ? '<div id="ov-now"></div><div id="ov-since"></div>' : '') + (tableOn ? tableShell() : '') + '<p class="ov-flash" id="ov-flash" role="status"></p></div>'; box.scrollTop = box.scrollHeight;
   }
   // Coming back to Global, what was read before stands at once for what finished; what waits for you is never shown from before: it may be answered since.
   var held = scope.kind === 'global' && OV.needs !== null && !OV.fresh, qs = held ? [] : ovQuestions(OV.needs, scope, OV.gone);
@@ -224,7 +224,10 @@ function overviewPaint() {
   else if (OV.needs === null && !tableOn) html = '<p class="home-quiet" role="status">' + ovEsc(OV.loadErr || 'Reading the questions…') + '</p>';
   else html = '';
   if (scope.kind === 'global' && OV.needs !== null && typeof glHtml === 'function') {
-    html += (qs.length || tableOn ? '' : held ? '<p class="home-quiet" role="status">Looking for what waits for you…</p>' : '<p class="home-quiet ov-none" role="status">Nothing waits for you.</p>') + glHtml(held ? [] : OV.needs, sessions, OV.looked, now);
+    html += (qs.length || tableOn ? '' : held ? '<p class="home-quiet" role="status">Looking for what waits for you…</p>' : '<p class="home-quiet ov-none" role="status">Nothing waits for you.</p>');
+    // under the questions, each in a part of its own: what every agent does now, and what happened since the person last looked
+    ovSet('ov-now', typeof gnHtml === 'function' ? gnHtml(sessions, typeof HOME_DATA !== 'undefined' && HOME_DATA ? HOME_DATA.startable : null, qs, now, OV.gnOpen) : '');
+    ovSet('ov-since', glHtml(held ? [] : OV.needs, sessions, OV.looked, now));
     if (!OV.marked) { OV.marked = true; glLook(Date.now()); }
   }
   // On Global what waits for you is one part of its own on top, "For you, 9", and the table of all things stands under it
@@ -377,6 +380,8 @@ function ovClick(e) {
   else if (what === 'undo') ovUndo();
   else if (what === 'leave') { if (OV.cur) { delete OV.drafts[OV.cur]; delete OV.said[OV.cur]; } OV.left = true; OV.cur = null; overviewPaint(); }
   else if (what === 'conversation' && typeof openConversation === 'function') openConversation(t.dataset.id);
+  else if (what === 'seat' && typeof talkOpenSeat === 'function') talkOpenSeat(t.dataset.id, t.dataset.name, t.dataset.project);
+  else if (what === 'gnfold') { OV.gnOpen = !OV.gnOpen; OV.sig['ov-flow'] = null; overviewPaint(); }
   else if (what === 'read') { var n = ovCurrent().qs.find(function(x) { return ovKey(x) === (t.closest('[data-key]') || {dataset: {}}).dataset.key; }) || ovCurrent().n; if (n && typeof openDetails === 'function') openDetails(n.project && n.project !== 'No project' ? 'project:' + n.project : 'global', 'needs', 'n:' + ovKey(n)); }
 }
 if (typeof document !== 'undefined') {

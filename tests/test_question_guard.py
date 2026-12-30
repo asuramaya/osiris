@@ -31,7 +31,7 @@ def _state(root: Path, *, waits: bool, state: str = "blocked") -> None:
 def typed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     out: list[str] = []
 
-    async def reply(_job: dict[str, Any], text: str) -> bool:
+    async def reply(_job: dict[str, Any], text: str, **_: Any) -> bool:
         out.append(text)
         return True
 

@@ -95,6 +95,10 @@ _SENDERS = (
     "ORDER BY l.from_id, l.id"
 )
 
+# A practice is a lesson for whoever works anywhere: one that names no project is for all of them
+# and is not missing one. One that does name a project stays there.
+FOR_ALL = ("Practice",)
+
 # Housekeeping belongs to no project and is not missing one: the graph's own type definitions,
 # its queue of proposals, and what its scheduled jobs write (notices to the operator, mostly).
 HOUSEKEEPING = (

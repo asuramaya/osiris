@@ -94,10 +94,13 @@ class Counted:
     keys: dict[str, str] = field(default_factory=dict)  # an address -> person
     # the things of no project themselves, by whether they were made for upkeep
     apart: dict[bool, list[uuid.UUID]] = field(default_factory=dict)
+    # what names no project because it is meant for all of them (filing.FOR_ALL)
+    for_all: dict[str, Series] = field(default_factory=dict)
 
     def begins(self) -> datetime:
         """The day or hour of the first thing there ever was."""
-        first = min((s.at[0] for kinds in (*self.projects.values(), self.unfiled, self.upkeep)
+        first = min((s.at[0] for kinds in (*self.projects.values(), self.unfiled, self.upkeep,
+                                    self.for_all)
                      for s in kinds.values() if s.at), default=None)
         return self.when if first is None else datetime.fromtimestamp(first, UTC)
 
@@ -162,6 +165,9 @@ async def count(pool: asyncpg.Pool) -> Counted:
         if r["type"] == DEFINITION_KIND:
             continue        # what describes the kinds is counted nowhere
         one = Series.of(r["at"], r["n"], r["last"].timestamp())
+        if r["project_id"] is None and r["type"] in filing.FOR_ALL:
+            got.for_all[r["type"]] = one
+            continue
         if r["project_id"] is None:
             (got.upkeep if r["upkeep"] else got.unfiled)[r["type"]] = one
             got.apart.setdefault(r["upkeep"], []).extend(r["ids"])
@@ -290,7 +296,7 @@ def _groups(got: Counted, stop: float) -> list[dict[str, Any]]:
     """Which kinds belong together, for the kinds there are, and how many things of each group
     there were at the end of the span, in every project and in none."""
     there: dict[str, int] = {}
-    for kinds in (*got.projects.values(), got.unfiled, got.upkeep):
+    for kinds in (*got.projects.values(), got.unfiled, got.upkeep, got.for_all):
         for k, s in kinds.items():
             there[k] = there.get(k, 0) + s.until(stop)
     out = []

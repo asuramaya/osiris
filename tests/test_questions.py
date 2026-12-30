@@ -63,7 +63,7 @@ class _Session:
     async def _find(self, _ids: set[str]) -> dict[str, Any]:
         return {"short": _JOB, "sessionId": _SID}
 
-    async def _reply(self, _job: dict[str, Any], text: str) -> bool:
+    async def _reply(self, _job: dict[str, Any], text: str, **_: Any) -> bool:
         self.typed.append(text)
         self.result(tool_use_result={"answers": {"Which colour?": text}})
         return True

@@ -46,7 +46,7 @@ function harnessChatHtml(a, runs) {
     menu = '<div class="model-menu chat-menu" role="menu" aria-label="This chat of ' + homeText(a.name) + '">' +
       '<label class="mode-note" for="chat-keep">Condense this chat now. What should it keep? (optional)</label>' +
       '<input type="text" id="chat-keep" class="chat-keep" maxlength="500" value="' + homeText(HARN.keep || '') + '" data-chat="keep">' +
-      '<button type="button" role="menuitem" class="model-row" data-chat="compact" data-job="' + id + '"' + (busy ? ' disabled' : '') + '>Condense now</button>' + effortRowHtml(a) + dialRowHtml(a) + wakeStartRowHtml(a) +
+      '<button type="button" role="menuitem" class="model-row" data-chat="compact" data-job="' + id + '"' + (busy ? ' disabled' : '') + '>Condense now</button>' + cutNoteHtml(a) + cutUndoHtml(a, runs) + effortRowHtml(a) + dialRowHtml(a) + wakeStartRowHtml(a) +
       (HARN.chatSure === a.id
         ? '<p class="mode-note">' + homeText(a.name) + '\u2019s chat is stopped and stays readable. A new one starts in the same folder.' + harnessRunsWords(runs) + '</p>' +
           '<label class="mode-note" for="newmode-' + id + '">It starts</label><select id="newmode-' + id + '" data-chat="mode" data-job="' + id + '"><option value="">As the program starts it</option>' + NEW_MODES.map(function(m) { return '<option value="' + m[0] + '"' + (HARN.newMode[a.id] === m[0] ? ' selected' : '') + '>' + m[1] + '</option>'; }).join('') + '</select>' +
@@ -59,6 +59,20 @@ function harnessChatHtml(a, runs) {
   return '<span class="model-pick chat-pick"><button type="button" class="model-btn chat-btn" data-chat="toggle" data-job="' + id + '" aria-haspopup="true" aria-expanded="' + open +
     '" title="Condense this chat, or start a new one in the same place">This chat</button>' + menu +
     '<span class="model-say" role="status" aria-live="polite">' + (!open && said ? homeText(said.detail) : '') + '</span></span>';
+}
+// Condense now in the middle of a turn: said before the click. The turn is stopped only where nothing runs for the agent; it writes its
+// hand-over, is condensed, and goes on. The way back (Continue from the place just before the cut) is offered once a cut was made.
+function cutNoteHtml(a) {
+  if (!a || a.state !== 'working') return '';
+  var m = HARN.by[a.id] || {}, mins = m.cut && m.cut.wait_minutes ? m.cut.wait_minutes : 10, watches = (m.cut && m.cut.watches) || [];
+  return '<p class="mode-note" data-cut="note">' + homeText(a.name) + ' is in a turn. It is stopped once nothing is running, writes its hand-over, is condensed and goes on. If nothing gets free in ' + mins + ' minutes, it is left alone.' +
+    (watches.length ? ' It then starts its watch' + (watches.length === 1 ? '' : 'es') + ' again.' : '') + '</p>';
+}
+function cutUndoHtml(a, runs) {
+  var m = a && HARN.by[a.id], mark = m && m.cut && m.cut.mark; if (!mark || !mark.at) return '';
+  var id = homeText(a.id), at = homeText(mark.at), open = FORK.at === mark.at;
+  return '<button type="button" role="menuitem" class="model-row" data-fork="open" data-at="' + at + '" data-job="' + id + '">Go back to before the last cut</button>' +
+    (open ? harnessForkBoxHtml(a, { id: mark.at }, runs) : '');
 }
 // ── How hard this agent thinks (its effort): shown only where the program says which levels it has ──
 function effortRowHtml(a) {
@@ -206,7 +220,7 @@ function harnessForkLinkHtml(a, it) {
 function harnessForkBoxHtml(a, it, runs) {
   if (!a || !it || FORK.at !== it.id) return '';
   var name = homeText(a.name), job = homeText(a.id), plan = FORK.plan, busy = FORK.busy, said = FORK.say;
-  var head = '<p class="fork-title"><strong>Continue ' + name + '\u2019s chat from this message</strong></p>';
+  var head = '<p class="fork-title"><strong>' + (/\.r$/.test(String(it.id)) ? 'Go back to before the last cut of ' + name + '\u2019s turn' : 'Continue ' + name + '\u2019s chat from this message') + '</strong></p>';
   var no = '<button type="button" class="home-act" data-fork="no">Not now</button>';
   if (said) return '<div class="talk-fork" role="status">' + head + '<p class="' + (said.ok ? 'mode-note' : 'model-refused') + '">' + homeText(said.detail) + '</p>' + no + '</div>';
   if (!plan) return '<div class="talk-fork" role="status">' + head + '<p class="mode-note">Looking where the copy would end\u2026</p>' + no + '</div>';
@@ -215,7 +229,7 @@ function harnessForkBoxHtml(a, it, runs) {
   var runs2 = plan.running ? harnessRunsWords(runs).trim() : '';
   return '<div class="talk-fork">' + head +
     '<p class="mode-note">' + name + '\u2019s chat ' + (plan.running ? 'is stopped and ' : '') + 'stays readable. A copy up to ' + homeText(when) + ' goes on as a new chat.</p>' +
-    '<p class="mode-note">Files and changes made after that stay as they are.</p>' + (runs2 ? '<p class="mode-note">' + homeText(runs2) + '</p>' : '') +
+    '<p class="mode-note">Files and changes made after that stay as they are.' + (/\.r$/.test(String(it.id)) ? ' This brings back the conversation as it was just before the cut, not the files changed since.' : '') + '</p>' + (runs2 ? '<p class="mode-note">' + homeText(runs2) + '</p>' : '') +
     '<button type="button" class="home-act" data-fork="go" data-job="' + job + '" data-at="' + homeText(it.id) + '"' + (busy ? ' disabled aria-busy="true"' : '') + '>' +
     (busy ? 'Working\u2026' : plan.running ? 'Stop ' + name + ' and continue from here' : 'Continue from here') + '</button> ' + no + '</div>';
 }
@@ -348,7 +362,7 @@ if (typeof document !== 'undefined') {
     if (c && c.dataset.job) {
       var cj = c.dataset.job, ck = c.dataset.chat;
       if (ck === 'toggle') { var was = HARN.chatOpen === cj; HARN.chatOpen = was ? null : cj; HARN.chatSure = null; delete HARN.chatSay[cj]; delete HARN.eff[cj]; delete HARN.newMode[cj]; delete DIAL.say[cj]; if (!was) dialRead(cj).then(function() { harnessRepaint(); }); harnessRepaint(was ? '.chat-btn' : '.chat-menu button:not([disabled])'); }
-      else if (ck === 'compact') harnessChatDo(cj, '/agents/compact', { session: cj, keep: HARN.keep || '' });
+      else if (ck === 'compact') harnessChatDo(cj, '/agents/compact', { session: cj, keep: HARN.keep || '', in_turn: true });
       else if (ck === 'new') { HARN.chatSure = cj; harnessRepaint('.chat-menu [data-chat="new-yes"]'); }
       else if (ck === 'new-no') { HARN.chatSure = null; harnessRepaint('.chat-menu button:not([disabled])'); }
       else if (ck === 'new-yes') harnessChatDo(cj, '/agents/new-chat', { session: cj, mode: HARN.newMode[cj] || null });
@@ -375,4 +389,4 @@ if (typeof document !== 'undefined') document.addEventListener('click', function
   if (!e.target.closest || !e.target.closest('[data-hd-status]') || String(getSelection() || '')) return;
   HARN.statusOpen = !HARN.statusOpen; if (typeof talkPaintFrame === 'function') talkPaintFrame(); if (typeof detPaint === 'function') detPaint(true);
 });
-if (typeof module !== 'undefined' && module.exports) module.exports = { HARN_HELD, HARN, WAKE, DIAL, dialRowHtml, effortRowHtml, wakeWordHtml, wakeBoxHtml, wakeWords, wakeStartRowHtml, FORK, harnessForkLinkHtml, harnessForkBoxHtml, harnessChatHtml, harnessRunsWords, harnessModeHtml, harnessTasksHtml, harnessStatusHtml, harnessSays, harnessTailHtml };
+if (typeof module !== 'undefined' && module.exports) module.exports = { cutNoteHtml, cutUndoHtml, HARN_HELD, HARN, WAKE, DIAL, dialRowHtml, effortRowHtml, wakeWordHtml, wakeBoxHtml, wakeWords, wakeStartRowHtml, FORK, harnessForkLinkHtml, harnessForkBoxHtml, harnessChatHtml, harnessRunsWords, harnessModeHtml, harnessTasksHtml, harnessStatusHtml, harnessSays, harnessTailHtml };

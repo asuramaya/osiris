@@ -31,7 +31,7 @@ def check_profile(value: str) -> str:
 
 
 def shape_arguments(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-    """A decision whose kind was left out is the agent's own 'choice'. The full server's default is 'ruling', which
+    """A decision whose kind was left out is the agent's own 'choice'. A 'ruling'
     would put the agent's word in the mouth of the person it works for. An item flagged as a handoff is one."""
     def kinded(item: Any) -> Any:
         if not isinstance(item, dict) or item.get("kind"):

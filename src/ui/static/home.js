@@ -62,7 +62,7 @@ async function homeRead() {
   // agents that are not running: a failure here never takes the page down with it
   // the first screen never waits for it longer than a moment: it fills in, and the next read shows it
   var data = HOME_DATA; data.startable = prevStartable;
-  var late = startable.then(function(st) { if (st && st.seats) data.startable = st.seats; else if (!st) data.startable = prevStartable; });
+  var late = startable.then(function(st) { if (st && st.seats) data.startable = st.seats; else if (!st) data.startable = prevStartable; if (st && st.seats && typeof TALK !== 'undefined' && TALK.project === '*' && typeof overviewPaint === 'function') setTimeout(overviewPaint, 0); });   // Global's Now has the agents nobody runs too
   await Promise.race([late, new Promise(function(done) { setTimeout(done, 400); })]);
   HOME_READ = Date.now();
 }
