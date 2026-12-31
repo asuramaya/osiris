@@ -7,7 +7,7 @@
   <img src="docs/images/console-light.png" alt="The console: agents by project on the left, a conversation with one of them in the middle, the project's open work on the right">
 </picture>
 
-*The Osiris console. The agents and their words are made up, the page is the real one.*
+*The Osiris console. 
 
 ## Why we built it
 
