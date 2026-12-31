@@ -2,12 +2,6 @@
 
 **A shared memory for your coding agents, on your own computer.**
 
-If you work with coding agents every day, you know this moment. You spent an hour yesterday settling
-how something should be done. You explained why the obvious way was wrong. Today you open a new
-session, and the agent suggests the obvious way.
-
-It isn't being stubborn. It simply wasn't there.
-
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/console-dark.png">
   <img src="docs/images/console-light.png" alt="The console: agents by project on the left, a conversation with one of them in the middle, the project's open work on the right">
