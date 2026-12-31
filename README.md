@@ -15,10 +15,6 @@ An agent only knows what is in front of it. When a session ends, or its memory i
 it got too long, most of the reasons go with it. The code survives. Why the code looks that way does
 not. You end up as the memory of the whole project, repeating yourself to every new session.
 
-It gets worse with more than one agent. One decides something, another never hears of it, and the
-promise a third one made last Tuesday is written down nowhere. Add a second program, say Crush next to
-Claude Code, and each keeps its notes in a place the other can't see.
-
 You can put things in a text file, and for a while that works. Then the file is long, half of it is
 out of date, nobody knows who wrote which line, and every session has to read all of it.
 
@@ -36,15 +32,8 @@ back only what they need right now.
 | Each program has its own memory | Claude Code, Crush, Codex and OpenCode read and write the same one |
 | You can't see what they're all doing | A page in your browser shows every agent, its work and what waits for you |
 
-It runs on your computer, and nothing you or your agents write is sent anywhere by Osiris. (If you use
-Claude Code, the console asks its download server once a day which version is the newest. That's all.) What an agent reads from it does go to
+It runs on your computer, and nothing you or your agents write is sent anywhere by Osiris. What an agent reads from it does go to
 that agent's model, like everything else the agent reads.
-
-**Does it work?** We tested it once, on a small scale: one small model, twelve runs each. The second
-session respected what the person had said earlier in 10 of 12 runs with Osiris, in 8 of 12 with
-Claude Code's own memory, and in none without either. Sessions also read about twice as much text with
-Osiris. That's encouraging, and it's no proof that Osiris beats the memory your program already has.
-Try it on a project of your own and see.
 
 ## Get it running
 
